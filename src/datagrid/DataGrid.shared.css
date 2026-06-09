@@ -1,0 +1,88 @@
+/* ── Design Tokens ──────────────────────────────────────────────────────────── */
+.data-grid, .data-grid-popup {
+  /* Surface */
+  --dg-surface: #ffffff;
+  --dg-surface-hover: #f8fafc;
+  --dg-surface-header: #f8f9fa;
+  --dg-surface-raised: #f1f5f9;
+  --dg-surface-selected: #eff6ff;
+
+  /* Text */
+  --dg-text: #0f172a;
+  --dg-text-secondary: #334155;
+  --dg-text-muted: #64748b;
+  --dg-text-disabled: #94a3b8;
+  --dg-text-heading: #1e293b;
+  --dg-text-table: #1f2937;
+
+  /* Border */
+  --dg-border: #e2e8f0;
+  --dg-border-strong: #cbd5e1;
+
+  /* Accent */
+  --dg-accent: #1d4ed8;
+  --dg-accent-hover: #2563eb;
+  --dg-accent-border: #bfdbfe;
+  --dg-accent-surface: #dbeafe;
+  --dg-accent-bg: #eff6ff;
+  --dg-accent-highlight: #e0f2fe;
+
+  /* Status */
+  --dg-success-text: #166534;
+  --dg-success-bg: #dcfce7;
+  --dg-warn-text: #92400e;
+  --dg-warn-bg: #fef3c7;
+  --dg-danger-text: #991b1b;
+  --dg-danger-bg: #fee2e2;
+  --dg-danger-border: #fecaca;
+  --dg-info-text: #1d4ed8;
+  --dg-info-bg: #dbeafe;
+  --dg-secondary-text: #475569;
+  --dg-secondary-bg: #e2e8f0;
+
+  /* Components */
+  --dg-dirty-indicator: #f59e0b;
+  --dg-avatar-text: #0369a1;
+  --dg-avatar-bg: #e0f2fe;
+  --dg-meter-fill: #f59e0b;
+  --dg-meter-track: #e2e8f0;
+  --dg-loader-text: #1d4ed8;
+  --dg-loader-bg: rgba(239, 246, 255, 0.96);
+  --dg-loader-border: #bfdbfe;
+
+  /* Shadows */
+  --dg-shadow-panel: 0 20px 44px rgba(15, 23, 42, 0.18);
+  --dg-shadow-loader: 0 14px 28px rgba(15, 23, 42, 0.12);
+
+  /* Radius */
+  --dg-radius-sm: 4px;
+  --dg-radius: 6px;
+  --dg-radius-md: 7px;
+  --dg-radius-lg: 8px;
+  --dg-radius-pill: 999px;
+
+  /* Layout (existing) */
+  --data-grid-row-height: 52px;
+  --data-grid-header-height: 44px;
+  --data-grid-group-header-height: 36px;
+  --data-grid-cell-padding-x: 12px;
+  --data-grid-cell-font-size: inherit;
+  --data-grid-cell-gap: 9px;
+  --data-grid-row-selector-height: 28px;
+  --data-grid-editor-height: 34px;
+  --data-grid-avatar-size: 28px;
+  --data-grid-avatar-font-size: 0.78rem;
+  --data-grid-pill-height: 26px;
+  --data-grid-pill-min-width: 44px;
+  --data-grid-meter-width: 68px;
+  --data-grid-meter-height: 8px;
+  --data-grid-row-count-height: 22px;
+  --data-grid-toolbar-input-height: 38px;
+  --data-grid-group-toolbar-min-height: 32px;
+  --data-grid-group-chip-height: 26px;
+  --data-grid-group-chip-font-size: 0.78rem;
+  --data-grid-group-chip-padding-x: 8px;
+  --data-grid-footer-font-size: 0.88rem;
+  --data-grid-vertical-line-color: transparent;
+  --data-grid-striped-row-background: var(--dg-surface);
+}

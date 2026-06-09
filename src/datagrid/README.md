@@ -1,0 +1,92 @@
+# DataGrid
+
+Componente reusable de rejilla empresarial basado en Vue, PrimeVue, TanStack Table y virtualizacion.
+
+## Uso basico
+
+```vue
+<script setup lang="ts">
+import { ref } from 'vue'
+import type { PaginationState, SortingState } from '@tanstack/vue-table'
+import { DataGrid, createDataGridColumns } from './datagrid'
+
+interface Customer {
+  id: number
+  name: string
+  country: string
+  balance: number
+}
+
+const rows = ref<Customer[]>([])
+const sorting = ref<SortingState>([])
+const pagination = ref<PaginationState>({ pageIndex: 0, pageSize: 100 })
+const column = createDataGridColumns<Customer>()
+
+const columns = column.define([
+  column.text('name', 'Nombre', { editable: true, filter: 'text' }),
+  column.text('country', 'Pais', { editable: true, filter: 'set', enableGrouping: true }),
+  column.money('balance', 'Saldo', { editable: true, filter: 'currency' }),
+])
+</script>
+
+<template>
+  <DataGrid
+    v-model:data="rows"
+    v-model:sorting="sorting"
+    v-model:pagination="pagination"
+    :columns="columns"
+    row-key="id"
+    currency="EUR"
+  />
+</template>
+```
+
+## API principal
+
+- `data`: filas del grid. Se puede usar con `v-model:data` para recoger ediciones inline.
+- `columns`: columnas planas o agrupadas.
+- `rowKey`: campo o funcion para identificar filas de forma estable.
+- `loading`: muestra loader inicial.
+- `stripedRows`, `verticalLines`: activa filas alternas y lineas verticales grises para una lectura mas tipo hoja de calculo.
+- `paginationMode`: `paginated` por defecto. Usa `virtual` para demos/stress sin paginar.
+- `v-model:sorting`, `v-model:column-filters`, `v-model:column-visibility`, `v-model:grouping`, `v-model:expanded`, `v-model:column-sizing`, `v-model:global-filter`, `v-model:selection`, `v-model:pagination`: estado controlable desde la aplicacion.
+- `initialSorting`, `initialGrouping`, `initialColumnVisibility`, `initialPagination`: estado inicial cuando no se usa `v-model`.
+- `locale`, `currency`, `density`, `rowHeight`, `facetOptionLimit`, `globalFilterDebounceMs`, `ariaLabel`: ajustes de comportamiento y accesibilidad. Usa `density="dense"` para una rejilla compacta; `rowHeight` sigue teniendo prioridad si lo defines.
+- `editMode`: `buffered` por defecto. Las celdas editadas quedan pendientes hasta pulsar Guardar. Usa `immediate` para emitir `update:data` en cada celda.
+- `readonly`, `saveChanges`, `validateEdit`: permisos, guardado y validacion global.
+
+## Notas importantes
+
+- Usa siempre un `rowKey` estable y unico. Si no se encuentra valor para la fila, el grid cae al indice como ultimo recurso, pero eso no es recomendable con ordenacion, filtros, seleccion o edicion.
+- En `editMode: 'buffered'`, los valores pendientes se muestran en la celda y se copian desde la UI, pero el modelo base de TanStack sigue trabajando con los datos originales hasta guardar. Esto evita reordenaciones sorpresivas mientras editas; si quieres que sort/filter reaccionen a cada cambio, usa `editMode: 'immediate'`.
+- Las filas se clonan de forma superficial para proteger el array original. Si editas estructuras profundamente anidadas, define `parseEditValue`/`set` de columna con cuidado o normaliza esos datos antes de pasarlos al grid.
+
+## Columnas
+
+El camino recomendado es definir columnas simples y usar templates para celdas especiales.
+
+Los super-headers son opcionales: usa `column.group(...)` si quieres agrupar visualmente varias columnas; si pasas columnas planas, no aparece la cabecera superior.
+
+Cada columna soporta formato, filtros tipo Excel, agrupacion, resizing, edicion y copy compatible con Excel:
+
+- `filter: 'text' | 'set' | 'number' | 'currency' | 'date' | false`: filtros comodos por columna.
+- `filter: { type, operators, enableValues, optionLimit, placeholder }`: configuracion avanzada del filtro.
+- `format`, `clipboardFormat`, `parseEditValue`, `aggregateFormat`: puntos de extension por columna.
+- `editable`, `readonly`, `validateEditValue`: control fino de edicion por columna/celda.
+
+Las opciones `display`, `getTone`, `getAvatarText`, `meterMax` y `skeletonWidth` existen para casos rapidos, pero no son necesarias si usas templates.
+
+## Templates
+
+Puedes personalizar una celda con slots dinamicos:
+
+```vue
+<DataGrid :data="rows" :columns="columns" row-key="id">
+  <template #cell-name="{ value, row, updateValue }">
+    <strong>{{ value }}</strong>
+    <small>{{ row.id }}</small>
+  </template>
+</DataGrid>
+```
+
+El slot recibe `value`, `formattedValue`, `row`, `rowModel`, `column`, `columnId` y `updateValue`.
