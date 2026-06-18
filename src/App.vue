@@ -7,6 +7,7 @@ import Rating from 'primevue/rating'
 import Select from 'primevue/select'
 import Tag from 'primevue/tag'
 import { DataGrid } from './datagrid'
+import type { DataGridDensity, DataGridSelectionMode, DataGridToolbarMode } from './datagrid'
 import { products } from './data'
 import {
   primeExampleProducts,
@@ -19,6 +20,7 @@ import { productGridColumns, productGridFieldCount } from './productGrid'
 const gridProducts = ref(products)
 const gridSorting = ref<SortingState>([{ id: 'createdAt', desc: true }])
 const gridPagination = ref<PaginationState>({ pageIndex: 0, pageSize: 100 })
+const gridGlobalFilter = ref('')
 const primeProducts = ref(primeExampleProducts)
 const productCount = computed(() => new Intl.NumberFormat('es-ES').format(gridProducts.value.length))
 const denseProducts = computed(() => gridProducts.value.slice(0, 250))
@@ -26,6 +28,11 @@ const categoryOptions = computed(() =>
   Array.from(new Set(gridProducts.value.map((product) => product.category))).sort((a, b) => a.localeCompare(b))
 )
 const isLoadingData = ref(true)
+const denseGlobalFilter = ref('')
+const denseToolbarMode = ref<DataGridToolbarMode>('default')
+const denseSelectionMode = ref<DataGridSelectionMode>('row')
+const demoDensity = ref<DataGridDensity>('normal')
+const denseLoading = ref(false)
 const currencyFormatter = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -70,6 +77,13 @@ function rowStyle(product: PrimeExampleProduct) {
     : undefined
 }
 
+function previewDenseLoading() {
+  denseLoading.value = true
+  window.setTimeout(() => {
+    denseLoading.value = false
+  }, 1400)
+}
+
 onMounted(() => {
   window.setTimeout(() => {
     isLoadingData.value = false
@@ -84,9 +98,15 @@ onMounted(() => {
         <p class="eyebrow">PrimeVue + TanStack Table</p>
         <h1>Inventario de productos</h1>
       </div>
-      <div class="header-metrics" aria-label="Resumen">
-        <span>{{ productCount }} items</span>
-        <span>{{ productGridFieldCount }} campos</span>
+      <div class="header-tools">
+        <label class="external-grid-search">
+          <i class="pi pi-search" />
+          <input v-model="gridGlobalFilter" type="search" aria-label="Filtrar inventario" placeholder="Filtrar inventario...">
+        </label>
+        <div class="header-metrics" aria-label="Resumen">
+          <span>{{ productCount }} items</span>
+          <span>{{ productGridFieldCount }} campos</span>
+        </div>
       </div>
     </header>
 
@@ -96,11 +116,14 @@ onMounted(() => {
           v-model:data="gridProducts"
           v-model:sorting="gridSorting"
           v-model:pagination="gridPagination"
+          v-model:global-filter="gridGlobalFilter"
           :columns="productGridColumns"
           row-key="id"
           :loading="isLoadingData"
           currency="USD"
           :page-size-options="[50, 100, 250, 500]"
+          enable-column-reorder
+          storage-key="demo-grid"
         >
           <template #cell-status="{ value, formattedValue }">
             <span class="custom-status" :class="getStatusClass(value)">
@@ -193,21 +216,61 @@ onMounted(() => {
       <section class="example-section">
         <div class="example-header">
           <div>
-            <p class="eyebrow">Modo dense</p>
-            <h2>Inventario compacto</h2>
+            <p class="eyebrow">Configuración visual</p>
+            <h2>Variantes de toolbar</h2>
           </div>
-          <span class="example-note">250 filas de muestra, menos aire y mismo motor</span>
+          <label class="external-grid-search example-search">
+            <i class="pi pi-search" />
+            <input v-model="denseGlobalFilter" type="search" aria-label="Buscador externo de la rejilla" placeholder="Buscador externo...">
+          </label>
+        </div>
+
+        <div class="demo-options" aria-label="Opciones de la toolbar">
+          <label>
+            Toolbar
+            <select v-model="denseToolbarMode">
+              <option value="default">Por defecto</option>
+              <option value="expanded">Expandida</option>
+              <option value="compact">Compacta</option>
+            </select>
+          </label>
+          <label>
+            Selección
+            <select v-model="denseSelectionMode">
+              <option value="row">Filas</option>
+              <option value="cell">Celdas</option>
+              <option value="none">Sin selección</option>
+            </select>
+          </label>
+          <label>
+            Densidad
+            <select v-model="demoDensity">
+              <option value="large">Grande</option>
+              <option value="normal">Normal</option>
+              <option value="dense">Condensada</option>
+            </select>
+          </label>
+          <button class="demo-option-button" type="button" @click="previewDenseLoading">
+            Probar loading mask
+          </button>
+          <span class="example-note">El estado inicial reproduce el aspecto recomendado de Ideo.</span>
         </div>
 
         <DataGrid
           class="demo-grid dense-demo-grid"
+          v-model:global-filter="denseGlobalFilter"
           :data="denseProducts"
           :columns="productGridColumns"
+          :toolbar-mode="denseToolbarMode"
+          :selection-mode="denseSelectionMode"
+          :loading="denseLoading"
           row-key="id"
-          density="dense"
+          :density="demoDensity"
           striped-rows
           vertical-lines
           currency="USD"
+          enable-column-reorder
+          storage-key="demo-grid-compact"
           aria-label="Inventario compacto"
           :initial-pagination="{ pageIndex: 0, pageSize: 10 }"
           :page-size-options="[10, 25, 50]"
@@ -256,8 +319,44 @@ body {
   line-height: 1.05;
 }
 
+.header-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.external-grid-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: min(360px, 40vw);
+  height: 32px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #fff;
+  color: #64748b;
+  padding: 0 10px;
+}
+
+.external-grid-search i {
+  font-size: 0.78rem;
+}
+
+.external-grid-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #334155;
+  font: inherit;
+  font-size: 0.82rem;
+}
+
 .eyebrow {
-  color: #0f766e;
+  color: #6366f1;
   font-size: 0.78rem;
   font-weight: 900;
   letter-spacing: 0;
@@ -333,6 +432,52 @@ body {
   font-weight: 700;
 }
 
+.example-search {
+  width: min(320px, 42vw);
+}
+
+.demo-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+  color: #475569;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.demo-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.demo-options label.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.demo-options input {
+  accent-color: #6366f1;
+}
+
+.demo-options select,
+.demo-option-button {
+  min-height: 28px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+  padding: 0 8px;
+}
+
+.demo-option-button {
+  cursor: pointer;
+}
+
 .demo-grid .table-shell {
   height: auto !important;
   max-height: 520px;
@@ -404,11 +549,13 @@ body {
 }
 
 .category-cell-select :deep(.p-select-label) {
+  display: flex !important;
+  align-items: center !important;
   min-width: 0;
   overflow: hidden;
   text-overflow: clip !important;
-  font-size: 0.82rem;
-  font-weight: 800;
+  font-size: calc(var(--data-grid-control-font-size) * 0.95);
+  font-weight: 500;
   padding-top: 5px;
   padding-bottom: 5px;
 }

@@ -1,9 +1,10 @@
 import type { ComputedRef, Ref } from 'vue'
 import type { Row } from '@tanstack/vue-table'
-import type { DataGridCellPosition } from '../types'
+import type { DataGridCellPosition, DataGridSelectionMode } from '../types'
 
 export interface UseDataGridKeyboardOptions<TData extends object> {
   gridRoot: Ref<HTMLElement | null>
+  selectionMode: ComputedRef<DataGridSelectionMode>
   visibleRowIds: ComputedRef<string[]>
   visibleDataColumnIds: ComputedRef<string[]>
   visibleRowIdIndex: ComputedRef<Map<string, number>>
@@ -69,8 +70,35 @@ export function useDataGridKeyboard<TData extends object>(
 
     if (!nextPosition.rowId || !nextPosition.columnId) return
 
-    options.selectedRows.value = new Set()
     options.focusCell.value = nextPosition
+
+    if (options.selectionMode.value === 'none') {
+      options.selectedRows.value = new Set()
+      options.selectedCells.value = new Set()
+      options.anchorCell.value = nextPosition
+      options.syncTanStackRowSelection(options.selectedRows.value)
+      options.rowVirtualizer.value.scrollToIndex(nextDisplayRowIndex)
+      return
+    }
+
+    if (options.selectionMode.value === 'row') {
+      options.selectedCells.value = new Set()
+      if (extend && options.anchorCell.value) {
+        const anchorIndex = options.visibleRowIdIndex.value.get(options.anchorCell.value.rowId) ?? nextRowIndex
+        const [from, to] = anchorIndex <= nextRowIndex
+          ? [anchorIndex, nextRowIndex]
+          : [nextRowIndex, anchorIndex]
+        options.selectedRows.value = new Set(rowIds.slice(from, to + 1))
+      } else {
+        options.anchorCell.value = nextPosition
+        options.selectedRows.value = new Set([nextPosition.rowId])
+      }
+      options.syncTanStackRowSelection(options.selectedRows.value)
+      options.rowVirtualizer.value.scrollToIndex(nextDisplayRowIndex)
+      return
+    }
+
+    options.selectedRows.value = new Set()
 
     if (extend && options.anchorCell.value) {
       options.selectedCells.value = options.getCellRange(

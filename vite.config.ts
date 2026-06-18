@@ -8,7 +8,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           primevue: ['primevue'],
-          tanstack: ['@tanstack/vue-table', '@tanstack/vue-virtual', '@tanstack/match-sorter-utils'],
+          tanstack: ['@tanstack/vue-table', '@tanstack/vue-virtual'],
           vue: ['vue'],
         },
       },

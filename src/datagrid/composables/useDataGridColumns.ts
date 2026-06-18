@@ -128,6 +128,10 @@ export function useDataGridColumns<TData extends object>(
     return filterType === 'number' || filterType === 'currency'
   }
 
+  function isDateFilterColumn(columnId: string) {
+    return getColumnFilterType(columnId) === 'date'
+  }
+
   function resolveEditorOptions(column: DataGridColumn<TData>) {
     const rawOptions =
       typeof column.editorOptions === 'function'
@@ -170,6 +174,7 @@ export function useDataGridColumns<TData extends object>(
     shouldShowFacetValues,
     getColumnFacetOptionLimit,
     isNumericFilterColumn,
+    isDateFilterColumn,
     getEditorType,
     getEditorListId,
   }

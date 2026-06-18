@@ -1,5 +1,8 @@
 import type { ComputedRef, Ref } from 'vue'
 import type { Row, Table } from '@tanstack/vue-table'
+import writeXlsxFile, { type Cell, type SheetData } from 'write-excel-file/browser'
+import type { DataGridColumn } from '../types'
+import { parseDateValue } from '../filters'
 
 export interface UseDataGridExportOptions<TData extends object> {
   table: Table<TData>
@@ -10,19 +13,12 @@ export interface UseDataGridExportOptions<TData extends object> {
   cellKey: (rowId: string, columnId: string) => string
   getRenderedCellValue: (row: Row<TData>, columnId: string) => unknown
   formatClipboardValue: (columnId: string, value: unknown, row?: TData) => string
+  getColumnConfig: (columnId: string) => DataGridColumn<TData> | undefined
 }
 
 export function useDataGridExport<TData extends object>(options: UseDataGridExportOptions<TData>) {
-  function escapeCsvField(field: string): string {
-    const stringField = String(field ?? '')
-    if (stringField.includes(',') || stringField.includes('"') || stringField.includes('\n')) {
-      return `"${stringField.replace(/"/g, '""')}"`
-    }
-    return stringField
-  }
-
   function getColumnLabel(column: ReturnType<Table<TData>['getVisibleLeafColumns']>[number]) {
-    return escapeCsvField(typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id)
+    return typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id
   }
 
   function getExportRows() {
@@ -40,7 +36,10 @@ export function useDataGridExport<TData extends object>(options: UseDataGridExpo
       )
     }
 
-    return options.visibleRows.value
+    return options.table
+      .getFilteredRowModel()
+      .flatRows
+      .filter((row) => !row.getIsGrouped())
   }
 
   function getVisibleDataColumns() {
@@ -58,48 +57,63 @@ export function useDataGridExport<TData extends object>(options: UseDataGridExpo
     )
   }
 
-  function getExportValue(row: Row<TData>, columnId: string) {
+  function getExcelCell(row: Row<TData>, columnId: string): Cell {
     if (
       options.selectedCells.value.size &&
       !options.selectedRows.value.size &&
       !options.selectedCells.value.has(options.cellKey(row.id, columnId))
-    ) {
-      return ''
-    }
+    ) return null
 
     const value = options.getRenderedCellValue(row, columnId)
-    return options.formatClipboardValue(columnId, value, row.original)
+    if (value == null || value === '') return null
+    const column = options.getColumnConfig(columnId)
+
+    if (column?.type === 'date') {
+      const timestamp = parseDateValue(value)
+      return timestamp == null
+        ? { value: String(value), type: String, format: '@' }
+        : { value: new Date(timestamp), type: Date, format: 'dd/mm/yyyy' }
+    }
+    if (column?.type === 'number' || column?.type === 'currency') {
+      const number = Number(value)
+      if (Number.isFinite(number)) {
+        return {
+          value: number,
+          type: Number,
+          format: column.type === 'currency' ? '#,##0.00' : '#,##0.########',
+        }
+      }
+    }
+    if (typeof value === 'boolean') return value
+    return { value: options.formatClipboardValue(columnId, value, row.original), type: String, format: '@' }
   }
 
-  function exportCsv(filename: string = 'export.csv') {
+  async function exportExcel(filename: string = 'export.xlsx') {
     const rows = getExportRows()
     const visibleColumns = getExportColumns(rows)
+    const header = visibleColumns.map((column): Cell => ({
+      value: getColumnLabel(column),
+      type: String,
+      fontWeight: 'bold',
+      backgroundColor: '#E8EEF6',
+      alignVertical: 'center',
+    }))
+    const data: SheetData = [
+      header,
+      ...rows.map((row) => visibleColumns.map((column) => getExcelCell(row, column.id))),
+    ]
+    const columns = visibleColumns.map((column) => ({
+      width: Math.min(60, Math.max(10, Math.round(column.getSize() / 7))),
+    }))
 
-    const headers = visibleColumns.map(getColumnLabel)
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(row => {
-        return visibleColumns.map(col => {
-          return escapeCsvField(getExportValue(row, col.id))
-        }).join(',')
-      })
-    ].join('\n')
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const link = document.createElement('a')
-    if (link.download !== undefined) {
-      const url = URL.createObjectURL(blob)
-      link.setAttribute('href', url)
-      link.setAttribute('download', filename)
-      link.style.visibility = 'hidden'
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      URL.revokeObjectURL(url)
-    }
+    await writeXlsxFile(data, {
+      sheet: 'Datos',
+      columns,
+      stickyRowsCount: 1,
+    }).toFile(filename)
   }
 
   return {
-    exportCsv
+    exportExcel
   }
 }

@@ -133,7 +133,7 @@ export const productGridColumns: DataGridColumnDefinition<Product>[] = column.de
       minSize: 120,
       maxSize: 220,
       editable: true,
-      filter: false,
+      filter: true,
     }),
   ]),
 ])

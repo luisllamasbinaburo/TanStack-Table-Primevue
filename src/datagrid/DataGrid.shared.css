@@ -1,11 +1,11 @@
 /* ── Design Tokens ──────────────────────────────────────────────────────────── */
-.data-grid, .data-grid-popup {
+.data-grid, .data-grid-popup, .data-grid-select-overlay {
   /* Surface */
   --dg-surface: #ffffff;
   --dg-surface-hover: #f8fafc;
   --dg-surface-header: #f8f9fa;
   --dg-surface-raised: #f1f5f9;
-  --dg-surface-selected: #eff6ff;
+  --dg-surface-selected: #eef2ff;
 
   /* Text */
   --dg-text: #0f172a;
@@ -20,12 +20,12 @@
   --dg-border-strong: #cbd5e1;
 
   /* Accent */
-  --dg-accent: #1d4ed8;
-  --dg-accent-hover: #2563eb;
-  --dg-accent-border: #bfdbfe;
-  --dg-accent-surface: #dbeafe;
-  --dg-accent-bg: #eff6ff;
-  --dg-accent-highlight: #e0f2fe;
+  --dg-accent: #6366f1;
+  --dg-accent-hover: #4f46e5;
+  --dg-accent-border: #c7d2fe;
+  --dg-accent-surface: #e0e7ff;
+  --dg-accent-bg: #eef2ff;
+  --dg-accent-highlight: #e0e7ff;
 
   /* Status */
   --dg-success-text: #166534;
@@ -66,7 +66,8 @@
   --data-grid-header-height: 44px;
   --data-grid-group-header-height: 36px;
   --data-grid-cell-padding-x: 12px;
-  --data-grid-cell-font-size: inherit;
+  --data-grid-base-font-size: 0.88rem;
+  --data-grid-cell-font-size: 0.88rem;
   --data-grid-cell-gap: 9px;
   --data-grid-row-selector-height: 28px;
   --data-grid-editor-height: 34px;
@@ -83,6 +84,92 @@
   --data-grid-group-chip-font-size: 0.78rem;
   --data-grid-group-chip-padding-x: 8px;
   --data-grid-footer-font-size: 0.88rem;
+  --data-grid-control-height: 34px;
+  --data-grid-control-font-size: 0.84rem;
+  --data-grid-control-padding-x: 0.75rem;
+  --data-grid-select-dropdown-width: 2.25rem;
+  --data-grid-menu-font-size: 0.82rem;
+  --data-grid-menu-item-height: 32px;
   --data-grid-vertical-line-color: transparent;
   --data-grid-striped-row-background: var(--dg-surface);
+}
+
+.data-grid.data-grid-normal,
+.data-grid-popup.data-grid-normal,
+.data-grid-select-overlay.data-grid-normal {
+  --data-grid-row-height: 44px;
+  --data-grid-header-height: 34px;
+  --data-grid-group-header-height: 30px;
+  --data-grid-header-padding-x: 8px;
+  --data-grid-header-action-size: 26px;
+  --data-grid-cell-padding-x: 9px;
+  --data-grid-base-font-size: 0.8rem;
+  --data-grid-cell-font-size: 0.8rem;
+  --data-grid-cell-gap: 7px;
+  --data-grid-row-selector-height: 24px;
+  --data-grid-editor-height: 30px;
+  --data-grid-avatar-size: 24px;
+  --data-grid-avatar-font-size: 0.7rem;
+  --data-grid-pill-height: 23px;
+  --data-grid-pill-min-width: 38px;
+  --data-grid-meter-width: 58px;
+  --data-grid-meter-height: 7px;
+  --data-grid-row-count-height: 20px;
+  --data-grid-toolbar-input-height: 30px;
+  --data-grid-group-toolbar-min-height: 28px;
+  --data-grid-group-chip-height: 22px;
+  --data-grid-group-chip-font-size: 0.72rem;
+  --data-grid-group-chip-padding-x: 7px;
+  --data-grid-footer-font-size: 0.78rem;
+  --data-grid-control-height: 30px;
+  --data-grid-control-font-size: 0.78rem;
+  --data-grid-control-padding-x: 0.6rem;
+  --data-grid-select-dropdown-width: 1.9rem;
+  --data-grid-menu-font-size: 0.78rem;
+  --data-grid-menu-item-height: 30px;
+}
+
+.data-grid.data-grid-dense,
+.data-grid-popup.data-grid-dense,
+.data-grid-select-overlay.data-grid-dense {
+  --data-grid-row-height: 34px;
+  --data-grid-header-height: 26px;
+  --data-grid-group-header-height: 24px;
+  --data-grid-header-padding-x: 5px;
+  --data-grid-header-action-size: 22px;
+  --data-grid-cell-padding-x: 6px;
+  --data-grid-base-font-size: 0.74rem;
+  --data-grid-cell-font-size: 0.74rem;
+  --data-grid-cell-gap: 5px;
+  --data-grid-row-selector-height: 20px;
+  --data-grid-editor-height: 25px;
+  --data-grid-avatar-size: 20px;
+  --data-grid-avatar-font-size: 0.62rem;
+  --data-grid-pill-height: 19px;
+  --data-grid-pill-min-width: 32px;
+  --data-grid-meter-width: 48px;
+  --data-grid-meter-height: 5px;
+  --data-grid-row-count-height: 17px;
+  --data-grid-toolbar-input-height: 26px;
+  --data-grid-group-toolbar-min-height: 24px;
+  --data-grid-group-chip-height: 19px;
+  --data-grid-group-chip-font-size: 0.66rem;
+  --data-grid-group-chip-padding-x: 6px;
+  --data-grid-footer-font-size: 0.72rem;
+  --data-grid-control-height: 26px;
+  --data-grid-control-font-size: 0.72rem;
+  --data-grid-control-padding-x: 0.45rem;
+  --data-grid-select-dropdown-width: 1.6rem;
+  --data-grid-menu-font-size: 0.72rem;
+  --data-grid-menu-item-height: 28px;
+}
+
+.data-grid-select-overlay .p-select-option {
+  min-height: var(--data-grid-menu-item-height);
+  font-size: var(--data-grid-control-font-size);
+  padding: 0 var(--data-grid-control-padding-x);
+}
+
+.data-grid-select-overlay .p-select-list {
+  padding: 4px;
 }

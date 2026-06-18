@@ -40,6 +40,24 @@ export function useDataGridSelection<TData extends object>(
     return focusCell.value?.rowId === rowId && focusCell.value?.columnId === columnId
   }
 
+  function getCellSelectionEdges(rowId: string, columnId: string) {
+    if (!isCellSelected(rowId, columnId)) return undefined
+
+    const rowIndex = visibleRowIdIndex.value.get(rowId) ?? -1
+    const columnIndex = visibleDataColumnIds.value.indexOf(columnId)
+    const previousRowId = visibleRowIds.value[rowIndex - 1]
+    const nextRowId = visibleRowIds.value[rowIndex + 1]
+    const previousColumnId = visibleDataColumnIds.value[columnIndex - 1]
+    const nextColumnId = visibleDataColumnIds.value[columnIndex + 1]
+
+    return {
+      'cell-selection-top': !previousRowId || !isCellSelected(previousRowId, columnId),
+      'cell-selection-right': !nextColumnId || !isCellSelected(rowId, nextColumnId),
+      'cell-selection-bottom': !nextRowId || !isCellSelected(nextRowId, columnId),
+      'cell-selection-left': !previousColumnId || !isCellSelected(rowId, previousColumnId),
+    }
+  }
+
   function isRowSelected(rowId: string) {
     return selectedRows.value.has(rowId)
   }
@@ -181,11 +199,14 @@ export function useDataGridSelection<TData extends object>(
 
   function handleRowPointerDown(event: PointerEvent, row: Row<TData>) {
     if (event.button !== 0) return
+    const target = event.target as HTMLElement
+    const isCheckbox = target.closest('.row-selector') !== null
+    if (!isCheckbox && target.closest('button, input, textarea, select, a[href], .p-select, .p-select-overlay, [role="combobox"]')) return
 
     event.preventDefault()
     focusGrid()
 
-    const additive = event.ctrlKey || event.metaKey
+    const additive = isCheckbox || event.ctrlKey || event.metaKey
     const baseRows = new Set(selectedRows.value)
     selectedCells.value = new Set()
 
@@ -221,8 +242,17 @@ export function useDataGridSelection<TData extends object>(
     event.preventDefault()
     focusGrid()
 
+    const visibleIds = visibleRows.value.map((row) => row.id)
+    const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((rowId) => selectedRows.value.has(rowId))
+    const nextRows = new Set(selectedRows.value)
+
+    for (const rowId of visibleIds) {
+      if (allVisibleSelected) nextRows.delete(rowId)
+      else nextRows.add(rowId)
+    }
+
     selectedCells.value = new Set()
-    selectedRows.value = new Set(visibleRows.value.map((row) => row.id))
+    selectedRows.value = nextRows
     syncTanStackRowSelection(selectedRows.value)
   }
 
@@ -238,6 +268,7 @@ export function useDataGridSelection<TData extends object>(
     cellKey,
     isCellSelected,
     isActiveCell,
+    getCellSelectionEdges,
     isRowSelected,
     clearSelection,
     handleCellPointerDown,

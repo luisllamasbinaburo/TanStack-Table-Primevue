@@ -7,9 +7,11 @@ export function useDataGridClipboard<TData extends object>(
   visibleRowIds: Ref<string[]>,
   visibleDataColumnIds: Ref<string[]>,
   visibleRows: Ref<Row<TData>[]>,
+  allRows: Ref<Row<TData>[]>,
   formatClipboardValue: (columnId: string, value: unknown, row?: TData) => string,
   getRenderedCellValue: (row: Row<TData>, columnId: string) => unknown,
-  cellKey: (rowId: string, columnId: string) => string
+  cellKey: (rowId: string, columnId: string) => string,
+  getColumnLabel: (columnId: string) => string
 ) {
   function quoteForClipboard(value: string) {
     const normalized = value.replace(/\r?\n/g, ' ')
@@ -20,7 +22,7 @@ export function useDataGridClipboard<TData extends object>(
     return quoteForClipboard(formatClipboardValue(columnId, getRenderedCellValue(row, columnId), row.original))
   }
 
-  function buildCellsClipboardText() {
+  function buildCellsClipboardText(includeHeaders = false) {
     const rowIds = visibleRowIds.value
     const columnIds = visibleDataColumnIds.value
     const selected = selectedCells.value
@@ -42,23 +44,35 @@ export function useDataGridClipboard<TData extends object>(
     const fromColumn = Math.min(...selectedColumnIndexes)
     const toColumn = Math.max(...selectedColumnIndexes)
 
-    return rowIds.slice(fromRow, toRow + 1).map((rowId) => {
+    const selectedColumnIds = columnIds.slice(fromColumn, toColumn + 1)
+    const dataRows = rowIds.slice(fromRow, toRow + 1).map((rowId) => {
       const row = rowById.get(rowId)
       if (!row) return ''
 
-      return columnIds.slice(fromColumn, toColumn + 1).map((columnId) =>
+      return selectedColumnIds.map((columnId) =>
         selected.has(cellKey(rowId, columnId)) ? getCopyValue(row, columnId) : ''
       ).join('\t')
-    }).join('\r\n')
+    })
+    if (includeHeaders) {
+      dataRows.unshift(selectedColumnIds.map((columnId) => quoteForClipboard(getColumnLabel(columnId))).join('\t'))
+    }
+    return dataRows.join('\r\n')
   }
 
-  function buildRowsClipboardText() {
+  function buildRowsClipboardText(includeHeaders = false) {
     const rows = visibleRows.value.filter((row) => selectedRows.value.has(row.id))
-    const columnIds = visibleDataColumnIds.value
+    return buildRowsText(rows, includeHeaders)
+  }
 
-    return rows.map((row) =>
+  function buildRowsText(rows: Row<TData>[], includeHeaders = false) {
+    const columnIds = visibleDataColumnIds.value
+    const dataRows = rows.map((row) =>
       columnIds.map((columnId) => getCopyValue(row, columnId)).join('\t')
-    ).join('\r\n')
+    )
+    if (includeHeaders) {
+      dataRows.unshift(columnIds.map((columnId) => quoteForClipboard(getColumnLabel(columnId))).join('\t'))
+    }
+    return dataRows.join('\r\n')
   }
 
   function handleCopy(event: ClipboardEvent) {
@@ -69,8 +83,8 @@ export function useDataGridClipboard<TData extends object>(
     event.clipboardData?.setData('text/plain', text)
   }
 
-  function getClipboardText() {
-    return selectedCells.value.size ? buildCellsClipboardText() : buildRowsClipboardText()
+  function getClipboardText(includeHeaders = false) {
+    return selectedCells.value.size ? buildCellsClipboardText(includeHeaders) : buildRowsClipboardText(includeHeaders)
   }
 
   function copyWithTextarea(text: string) {
@@ -90,8 +104,16 @@ export function useDataGridClipboard<TData extends object>(
     }
   }
 
-  async function copySelectionToClipboard() {
-    const text = getClipboardText()
+  async function copySelectionToClipboard(includeHeaders = false) {
+    const text = getClipboardText(includeHeaders)
+    return copyTextToClipboard(text)
+  }
+
+  async function copyAllToClipboard(includeHeaders = false) {
+    return copyTextToClipboard(buildRowsText(allRows.value, includeHeaders))
+  }
+
+  async function copyTextToClipboard(text: string) {
     if (!text) return false
 
     try {
@@ -107,5 +129,6 @@ export function useDataGridClipboard<TData extends object>(
     handleCopy,
     getClipboardText,
     copySelectionToClipboard,
+    copyAllToClipboard,
   }
 }

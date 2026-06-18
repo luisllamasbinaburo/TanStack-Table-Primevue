@@ -4,6 +4,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch,
 import {
   getCoreRowModel,
   getExpandedRowModel,
+  getFacetedRowModel,
+  getFacetedUniqueValues,
   getFilteredRowModel,
   getGroupedRowModel,
   getPaginationRowModel,
@@ -12,6 +14,7 @@ import {
   type Column,
   type ColumnDef,
   type ColumnFiltersState,
+  type ColumnOrderState,
   type ColumnPinningState,
   type ColumnSizingInfoState,
   type ColumnSizingState,
@@ -38,13 +41,14 @@ import { useDataGridColumns } from './composables/useDataGridColumns'
 import { useDataGridFilters } from './composables/useDataGridFilters'
 import { useDataGridKeyboard } from './composables/useDataGridKeyboard'
 import { useDataGridExport } from './composables/useDataGridExport'
-import { createExcelFilter, createFuzzyFilter } from './filters'
+import { createExcelFilter, createTextContainsFilter } from './filters'
 import './DataGrid.shared.css'
 import type {
   DataGridCellPosition,
   DataGridColumn,
   DataGridProps,
   DataGridRowId,
+  DataGridSelectionMode,
   DataGridTone,
   DataGridI18n,
 } from './types'
@@ -59,17 +63,25 @@ import {
 defineOptions({ name: 'DataGrid' })
 
 const props = withDefaults(defineProps<DataGridProps<TData>>(), {
+  selectionMode: 'row',
+  toolbarMode: 'default',
   showEditActions: true,
+  enableColumnReorder: false,
+  showPageSizeSelector: false,
+  footerSummaryPosition: 'left',
   i18n: () => ({}),
 })
 
 const defaultI18n: DataGridI18n = {
   loadingText: 'Cargando datos...',
   emptyText: 'No hay resultados con los filtros actuales.',
-  exportToCsv: 'Exportar a CSV',
+  exportToExcel: 'Exportar a Excel',
   contextMenu: 'Menu contextual',
   editCell: 'Editar celda',
   copySelection: 'Copiar seleccion',
+  copySelectionWithHeaders: 'Copiar con cabeceras',
+  copyAll: 'Copiar',
+  copyAllWithHeaders: 'Copiar con encabezados',
   selectRow: 'Seleccionar fila',
   clearSelection: 'Limpiar seleccion',
   searchPlaceholder: 'Buscar en toda la tabla...',
@@ -95,9 +107,17 @@ const defaultI18n: DataGridI18n = {
   groupRows: 'Agrupar filas',
   groupBy: 'Agrupar por',
   dragHeaderHere: 'Arrastra una cabecera aqui',
+  pinColumn: 'Fijar columna',
   pinColumnLeft: 'Fijar a la izquierda',
   pinColumnRight: 'Fijar a la derecha',
+  noPinColumn: 'No fijar',
   unpinColumn: 'Desfijar columna',
+  sortAscending: 'Orden ascendente',
+  sortDescending: 'Orden descendente',
+  clearSorting: 'Quitar orden',
+  hideColumn: 'Ocultar columna',
+  autosizeColumn: 'Autoajustar esta columna',
+  autosizeAllColumns: 'Autoajustar todas las columnas',
   undoCellEdit: 'Revertir esta celda',
   filterForColumn: 'Filtro de',
   closeFilter: 'Cerrar filtro',
@@ -119,6 +139,19 @@ const defaultI18n: DataGridI18n = {
   filteredRows: 'filtradas',
   rows: 'filas',
   renderedRows: 'renderizadas',
+  filterContains: 'Contiene',
+  filterNotContains: 'No contiene',
+  filterStartsWith: 'Empieza por',
+  filterEndsWith: 'Termina en',
+  filterEquals: 'Igual a',
+  filterNotEquals: 'Distinto de',
+  filterBetween: 'Entre',
+  filterGreaterThan: 'Mayor que',
+  filterGreaterThanOrEqual: 'Mayor o igual',
+  filterLessThan: 'Menor que',
+  filterLessThanOrEqual: 'Menor o igual',
+  filterValuePlaceholder: 'Valor',
+  filterTextPlaceholder: 'Texto',
 }
 
 const mergedI18n = computed(() => ({ ...defaultI18n, ...props.i18n }))
@@ -132,6 +165,7 @@ const emit = defineEmits<{
   'update:grouping': [state: GroupingState]
   'update:expanded': [state: ExpandedState]
   'update:columnSizing': [state: ColumnSizingState]
+  'update:columnOrder': [state: ColumnOrderState]
   'update:globalFilter': [state: string]
   'update:selection': [state: import('./types').DataGridSelectionChange]
   'update:pagination': [state: PaginationState]
@@ -144,19 +178,47 @@ const emit = defineEmits<{
 // ── Constants ──────────────────────────────────────────────────────────────────
 const SELECT_COLUMN_ID = '__select__'
 const DEFAULT_FACET_OPTION_LIMIT = 250
-const DEFAULT_ROW_HEIGHT = 52
-const DEFAULT_DENSE_ROW_HEIGHT = 40
+const DEFAULT_LARGE_ROW_HEIGHT = 52
+const DEFAULT_NORMAL_ROW_HEIGHT = 44
+const DEFAULT_DENSE_ROW_HEIGHT = 34
 const DEFAULT_GLOBAL_FILTER_DEBOUNCE_MS = 250
 const DEFAULT_PAGE_SIZE = 100
 const DEFAULT_PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500]
 
+// ── Storage helpers ────────────────────────────────────────────────────────────
+function storageKey(suffix: string) {
+  return props.storageKey ? `dg:${props.storageKey}:${suffix}` : ''
+}
+
+function loadFromStorage<T>(suffix: string): T | undefined {
+  const key = storageKey(suffix)
+  if (!key) return undefined
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : undefined
+  } catch { return undefined }
+}
+
+function saveToStorage(suffix: string, value: unknown) {
+  const key = storageKey(suffix)
+  if (!key) return
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* */ }
+}
+
+function removeFromStorage(suffix: string) {
+  const key = storageKey(suffix)
+  if (key) try { localStorage.removeItem(key) } catch { /* */ }
+}
+
 // ── Derived props ──────────────────────────────────────────────────────────────
 const locale = computed(() => props.locale ?? 'es-ES')
 const currency = computed(() => props.currency ?? 'USD')
-const density = computed(() => props.density ?? 'comfortable')
-const rowHeight = computed(() =>
-  props.rowHeight ?? (density.value === 'dense' ? DEFAULT_DENSE_ROW_HEIGHT : DEFAULT_ROW_HEIGHT)
-)
+const density = computed(() => props.density ?? 'normal')
+const rowHeight = computed(() => props.rowHeight ?? {
+  large: DEFAULT_LARGE_ROW_HEIGHT,
+  normal: DEFAULT_NORMAL_ROW_HEIGHT,
+  dense: DEFAULT_DENSE_ROW_HEIGHT,
+}[density.value])
 const facetOptionLimit = computed(() => props.facetOptionLimit ?? DEFAULT_FACET_OPTION_LIMIT)
 const globalFilterDebounceMs = computed(() => props.globalFilterDebounceMs ?? DEFAULT_GLOBAL_FILTER_DEBOUNCE_MS)
 const searchPlaceholder = computed(() => props.globalSearchPlaceholder ?? mergedI18n.value.searchPlaceholder)
@@ -165,6 +227,8 @@ const paginationMode = computed(() => props.paginationMode ?? 'paginated')
 const isPaginated = computed(() => paginationMode.value === 'paginated')
 const pageSizeOptions = computed(() => props.pageSizeOptions ?? DEFAULT_PAGE_SIZE_OPTIONS)
 const editMode = computed(() => props.editMode ?? 'buffered')
+const enableColumnReorder = computed(() => props.enableColumnReorder ?? false)
+const selectionMode = computed<DataGridSelectionMode>(() => props.selectionMode)
 const showEditActions = computed(() => props.showEditActions ?? true)
 const ariaLabel = computed(() => props.ariaLabel ?? 'Rejilla de datos')
 const rootClasses = computed(() => [
@@ -172,6 +236,8 @@ const rootClasses = computed(() => [
   {
     'data-grid-vertical-lines': props.verticalLines,
     'data-grid-striped-rows': props.stripedRows,
+    [`data-grid-selection-${selectionMode.value}`]: true,
+    [`data-grid-toolbar-${props.toolbarMode}`]: true,
   },
 ])
 
@@ -208,8 +274,13 @@ const { state: expanded, setState: setExpandedState, resetState: resetExpandedSt
 })
 const { state: columnSizing, setState: setColumnSizingState, resetState: resetColumnSizingState } = useControllableState<ColumnSizingState>({
   controlled: () => props.columnSizing,
-  initial: () => ({}),
+  initial: () => loadFromStorage<ColumnSizingState>('columnSizing') ?? {},
   emit: (state) => emit('update:columnSizing', state),
+})
+const { state: columnOrder, setState: setColumnOrderState, resetState: resetColumnOrderState } = useControllableState<ColumnOrderState>({
+  controlled: () => props.columnOrder,
+  initial: () => loadFromStorage<ColumnOrderState>('columnOrder') ?? [...(props.initialColumnOrder ?? [])],
+  emit: (state) => emit('update:columnOrder', state),
 })
 const { state: pagination, setState: setPaginationState, resetState: resetPaginationState } = useControllableState<PaginationState>({
   controlled: () => props.pagination,
@@ -218,7 +289,7 @@ const { state: pagination, setState: setPaginationState, resetState: resetPagina
 })
 function getDefaultColumnPinning(): ColumnPinningState {
   return {
-    left: [SELECT_COLUMN_ID],
+    left: selectionMode.value === 'none' ? [] : [SELECT_COLUMN_ID],
     right: [],
   }
 }
@@ -232,6 +303,10 @@ const columnSizingInfo = ref<ColumnSizingInfoState>({
   startOffset: null,
   startSize: null,
 })
+
+// ── Persistence ─────────────────────────────────────────────────────────────────
+watch(columnSizing, (v) => saveToStorage('columnSizing', v), { deep: true })
+watch(columnOrder, (v) => saveToStorage('columnOrder', v), { deep: true })
 
 // ── UI state ───────────────────────────────────────────────────────────────────
 const columnsMenuOpen = ref(false)
@@ -256,6 +331,18 @@ const contextMenuStyle = computed(() => ({
   left: `${contextMenuLeft.value}px`,
 }))
 
+const headerContextMenuOpen = ref(false)
+const headerContextMenuTop = ref(0)
+const headerContextMenuLeft = ref(0)
+const headerContextMenuColumn = shallowRef<Column<TData, unknown> | null>(null)
+const headerPinSubmenuOpen = ref(false)
+const headerContextMenuStyle = computed(() => ({
+  top: `${headerContextMenuTop.value}px`,
+  left: `${headerContextMenuLeft.value}px`,
+}))
+const headerContextPinState = computed(() => headerContextMenuColumn.value?.getIsPinned() ?? false)
+const headerPinSubmenuOpenLeft = computed(() => headerContextMenuLeft.value + 258 + 210 > window.innerWidth)
+
 // ── Local data ─────────────────────────────────────────────────────────────────
 const localData = shallowRef<TData[]>(cloneRows(props.data))
 const sourceData = computed(() => props.data)
@@ -270,7 +357,6 @@ const {
   numericColumns,
   filterableColumns,
   groupableColumnOptions,
-  availableGroupingOptions,
   editorOptionSets,
   isColumnGroup,
   getColumnConfig,
@@ -280,6 +366,7 @@ const {
   shouldShowFacetValues,
   getColumnFacetOptionLimit,
   isNumericFilterColumn,
+  isDateFilterColumn,
   getEditorType,
   getEditorListId,
 } = useDataGridColumns<TData>({
@@ -319,13 +406,43 @@ const {
 } = useDirtyEdits<TData>()
 
 // ── Filter functions ───────────────────────────────────────────────────────────
-const fuzzyFilter = createFuzzyFilter<TData>()
-const excelFilter = createExcelFilter<TData>(isNumericFilterColumn)
+const globalTextFilter = createTextContainsFilter<TData>()
+const excelFilter = createExcelFilter<TData>(isNumericFilterColumn, isDateFilterColumn)
 
 // ── TanStack column definitions ────────────────────────────────────────────────
 function getColumnSortingFn(column: DataGridColumn<TData>) {
   if (column.sortingFn) return column.sortingFn
   return column.type === 'text' ? 'text' : 'basic'
+}
+
+function getAggregationFn(column: DataGridColumn<TData>) {
+  const agg = column.aggregation
+  if (!agg) return undefined
+  if (!Array.isArray(agg)) return agg
+
+  return (columnId: string, leafRows: Row<TData>[]) => {
+    const leafValues = leafRows.map((row) => row.getValue(columnId))
+    const nums = leafValues.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    const len = leafRows.length
+    const numLen = nums.length
+    const parts: string[] = []
+
+    for (const a of agg) {
+      if (a === 'count') { parts.push(`${len}`); continue }
+      if (numLen === 0) { parts.push('-'); continue }
+      const sum = nums.reduce((s, v) => s + v, 0)
+      if (a === 'sum') parts.push(sum.toLocaleString())
+      else if (a === 'mean') parts.push((sum / numLen).toLocaleString(undefined, { maximumFractionDigits: 2 }))
+      else if (a === 'min') parts.push(Math.min(...nums).toLocaleString())
+      else if (a === 'max') parts.push(Math.max(...nums).toLocaleString())
+      else if (a === 'median') {
+        const sorted = [...nums].sort((a, b) => a - b)
+        const mid = Math.floor(sorted.length / 2)
+        parts.push((sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2).toLocaleString(undefined, { maximumFractionDigits: 2 }))
+      }
+    }
+    return parts.join(' | ')
+  }
 }
 
 function createColumnDefinition(column: DataGridColumn<TData>): ColumnDef<TData, unknown> {
@@ -337,7 +454,7 @@ function createColumnDefinition(column: DataGridColumn<TData>): ColumnDef<TData,
     minSize: column.minSize,
     maxSize: column.maxSize,
     filterFn: excelFilter,
-    aggregationFn: column.aggregation,
+    aggregationFn: getAggregationFn(column),
     enableSorting: column.enableSorting ?? true,
     sortingFn: getColumnSortingFn(column),
     enableColumnFilter: isColumnFilterEnabled(column),
@@ -347,8 +464,8 @@ function createColumnDefinition(column: DataGridColumn<TData>): ColumnDef<TData,
   }
 }
 
-const columnDefinitions = computed<ColumnDef<TData, unknown>[]>(() => [
-  {
+const columnDefinitions = computed<ColumnDef<TData, unknown>[]>(() => {
+  const selectCol = selectionMode.value === 'none' ? [] : [{
     id: SELECT_COLUMN_ID,
     header: '',
     size: 44,
@@ -360,18 +477,24 @@ const columnDefinitions = computed<ColumnDef<TData, unknown>[]>(() => [
     enableGrouping: false,
     enableResizing: false,
     enablePinning: false,
-  },
-  ...props.columns.map((definition) => {
+  }]
+
+  const cols = props.columns.flatMap((definition) => {
     if (isColumnGroup(definition)) {
-      return {
+      if (enableColumnReorder.value) {
+        return definition.columns.map(createColumnDefinition)
+      }
+      return [{
         id: definition.id,
         header: definition.header,
         columns: definition.columns.map(createColumnDefinition),
-      }
+      }]
     }
-    return createColumnDefinition(definition)
-  }),
-])
+    return [createColumnDefinition(definition)]
+  })
+
+  return [...selectCol, ...cols]
+})
 
 // ── Table instance ─────────────────────────────────────────────────────────────
 const dataRef = computed(() => localData.value)
@@ -379,7 +502,11 @@ const dataRef = computed(() => localData.value)
 const table = useVueTable<TData>({
   get data() { return dataRef.value },
   get columns() { return columnDefinitions.value },
+  get enableRowSelection() { return selectionMode.value !== 'none' },
   columnResizeMode: 'onChange',
+  initialState: {
+    columnOrder: props.initialColumnOrder,
+  },
   columnResizeDirection: 'ltr',
   groupedColumnMode: 'remove',
   get manualPagination() { return !isPaginated.value },
@@ -395,6 +522,14 @@ const table = useVueTable<TData>({
     get globalFilter() { return globalFilter.value },
     get pagination() { return pagination.value },
     get columnPinning() { return columnPinning.value },
+    get columnOrder() {
+    if (!enableColumnReorder.value || !columnOrder.value.length) return undefined
+    const hasSelect = columnOrder.value[0] === SELECT_COLUMN_ID
+    return hasSelect ? columnOrder.value : [SELECT_COLUMN_ID, ...columnOrder.value]
+  },
+  },
+  onColumnOrderChange: (updater) => {
+    if (enableColumnReorder.value) setColumnOrderState(updater)
   },
   onSortingChange: (updater) => {
     setSortingState(updater)
@@ -424,11 +559,13 @@ const table = useVueTable<TData>({
   },
   onGlobalFilterChange: (value) => setGlobalFilterState(String(value ?? '')),
   onPaginationChange: (updater) => setPaginationState(updater),
-  globalFilterFn: fuzzyFilter,
+  globalFilterFn: globalTextFilter,
   getRowId: (row, index) => String(resolveRowId(row, index)),
   getCoreRowModel: getCoreRowModel(),
   getSortedRowModel: getSortedRowModel(),
   getFilteredRowModel: getFilteredRowModel(),
+  getFacetedRowModel: getFacetedRowModel(),
+  getFacetedUniqueValues: getFacetedUniqueValues(),
   getGroupedRowModel: getGroupedRowModel(),
   getExpandedRowModel: getExpandedRowModel(),
   getPaginationRowModel: getPaginationRowModel(),
@@ -457,6 +594,9 @@ const visibleRows: ComputedRef<Row<TData>[]> = computed(() => {
 })
 const visibleDataRows: ComputedRef<Row<TData>[]> = computed(() =>
   visibleRows.value.filter((row) => !row.getIsGrouped())
+)
+const allFilteredDataRows: ComputedRef<Row<TData>[]> = computed(() =>
+  table.getPrePaginationRowModel().flatRows.filter((row) => !row.getIsGrouped())
 )
 const visibleRowIds: ComputedRef<string[]> = computed(() => visibleDataRows.value.map((row: Row<TData>) => row.id))
 const visibleRowIdIndex: ComputedRef<Map<string, number>> = computed(() =>
@@ -509,6 +649,7 @@ const {
   getFacetOptions,
   areVisibleFacetOptionsSelected,
   setNumericBoundary,
+  setDateBoundary,
   setFilterOperator,
   setFilterQuery,
   getFilterOperators,
@@ -521,7 +662,7 @@ const {
   flushGlobalFilter,
   resetFilterState,
 } = useDataGridFilters<TData>({
-  localData,
+  i18n: mergedI18n,
   columnFilters,
   globalFilter,
   setGlobalFilterState: (v) => {
@@ -532,6 +673,7 @@ const {
   globalFilterDebounceMs,
   filterableColumns,
   isNumericFilterColumn,
+  isDateFilterColumn,
   getColumnConfig,
   getColumnFilterType,
   getColumnFacetOptionLimit,
@@ -552,6 +694,7 @@ const {
   cellKey,
   isCellSelected,
   isActiveCell,
+  getCellSelectionEdges,
   isRowSelected,
   clearSelection,
   handleCellPointerDown,
@@ -572,21 +715,32 @@ const {
   () => gridRoot.value?.focus({ preventScroll: true }),
   emit
 )
+const areAllVisibleRowsSelected = computed(() =>
+  visibleDataRows.value.length > 0
+  && visibleDataRows.value.every((row) => selectedRows.value.has(row.id))
+)
+
+watch(selectionMode, () => {
+  clearSelection()
+  columnPinning.value = getDefaultColumnPinning()
+})
 
 // ── Clipboard ──────────────────────────────────────────────────────────────────
-const { handleCopy, copySelectionToClipboard } = useDataGridClipboard<TData>(
+const { handleCopy, copySelectionToClipboard, copyAllToClipboard } = useDataGridClipboard<TData>(
   selectedCells,
   selectedRows,
   visibleRowIds,
   visibleDataColumnIds,
   visibleDataRows,
+  allFilteredDataRows,
   formatClipboardValue,
   getRenderedCellValue,
-  cellKey
+  cellKey,
+  (columnId) => columnLabels.value[columnId] ?? columnId
 )
 
 // ── Export ─────────────────────────────────────────────────────────────────────
-const { exportCsv } = useDataGridExport<TData>({
+const { exportExcel } = useDataGridExport<TData>({
   table,
   visibleRows: visibleDataRows,
   selectedRows,
@@ -595,6 +749,7 @@ const { exportCsv } = useDataGridExport<TData>({
   cellKey,
   getRenderedCellValue,
   formatClipboardValue,
+  getColumnConfig,
 })
 
 // ── Keyboard composable ────────────────────────────────────────────────────────
@@ -609,6 +764,7 @@ const {
   moveFromCell,
 } = useDataGridKeyboard<TData>({
   gridRoot,
+  selectionMode,
   visibleRowIds,
   visibleDataColumnIds,
   visibleRowIdIndex,
@@ -726,15 +882,6 @@ function getEditorListIdForRow(columnId: string) {
   return getEditorListId(gridId, columnId)
 }
 
-const contextMenuColumnLabel = computed(() => {
-  const target = contextMenuTarget.value
-  if (!target || target.columnId === SELECT_COLUMN_ID) return ''
-  return columnLabels.value[target.columnId] ?? target.columnId
-})
-const contextMenuPinState = computed(() => contextMenuTarget.value?.column.getIsPinned() ?? false)
-const contextMenuCanPin = computed(() =>
-  Boolean(contextMenuTarget.value && contextMenuTarget.value.columnId !== SELECT_COLUMN_ID && contextMenuTarget.value.column.getCanPin())
-)
 const contextMenuCanEdit = computed(() =>
   Boolean(
     contextMenuTarget.value
@@ -768,7 +915,9 @@ function findContextMenuTarget(event: MouseEvent): DataGridContextMenuTarget | n
 }
 
 function updateSelectionForContextMenu(target: DataGridContextMenuTarget) {
-  if (target.columnId === SELECT_COLUMN_ID) {
+  if (selectionMode.value === 'none') return
+
+  if (selectionMode.value === 'row' || target.columnId === SELECT_COLUMN_ID) {
     if (selectedRows.value.has(target.rowId)) return
 
     selectedCells.value = new Set()
@@ -806,6 +955,96 @@ function closeContextMenu() {
   contextMenuTarget.value = null
 }
 
+function closeHeaderContextMenu() {
+  headerContextMenuOpen.value = false
+  headerContextMenuColumn.value = null
+  headerPinSubmenuOpen.value = false
+}
+
+function handleHeaderContextMenu(event: MouseEvent, column: Column<TData, unknown>) {
+  event.preventDefault()
+  if (column.id === SELECT_COLUMN_ID || column.columns.length) {
+    closeHeaderContextMenu()
+    return
+  }
+
+  closeContextMenu()
+  closeFilterMenu()
+  columnsMenuOpen.value = false
+  optionsMenuOpen.value = false
+
+  const padding = 8
+  const estimatedWidth = 258
+  const estimatedHeight = 390
+  headerContextMenuLeft.value = Math.min(Math.max(event.clientX, padding), Math.max(padding, window.innerWidth - estimatedWidth - padding))
+  headerContextMenuTop.value = Math.min(Math.max(event.clientY, padding), Math.max(padding, window.innerHeight - estimatedHeight - padding))
+  headerContextMenuColumn.value = column
+  headerContextMenuOpen.value = true
+}
+
+function handleHeaderSort(descending: boolean) {
+  const column = headerContextMenuColumn.value
+  if (!column?.getCanSort()) return
+  column.toggleSorting(descending)
+  closeHeaderContextMenu()
+}
+
+function handleHeaderClearSort() {
+  const column = headerContextMenuColumn.value
+  if (!column?.getIsSorted()) return
+  column.clearSorting()
+  closeHeaderContextMenu()
+}
+
+function handleHeaderPin(pin: 'left' | 'right' | false) {
+  const column = headerContextMenuColumn.value
+  if (!column?.getCanPin()) return
+  column.pin(pin)
+  closeHeaderContextMenu()
+}
+
+function measureColumnWidth(column: Column<TData, unknown>) {
+  const elements = Array.from(gridRoot.value?.querySelectorAll<HTMLElement>('[data-column-id]') ?? [])
+    .filter((element) => element.dataset.columnId === column.id)
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+  const widths = elements.map((element) => {
+    const style = window.getComputedStyle(element)
+    if (context) context.font = style.font
+    const textWidth = context?.measureText(element.textContent?.trim() ?? '').width ?? 0
+    const horizontalPadding = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight)
+    const actionWidth = element.tagName === 'TH' ? 64 : 12
+    return Math.ceil(textWidth + horizontalPadding + actionWidth)
+  })
+  const contentWidth = Math.max(column.columnDef.minSize ?? 20, ...widths)
+  return Math.min(Math.max(contentWidth, column.columnDef.minSize ?? 20), column.columnDef.maxSize ?? Number.MAX_SAFE_INTEGER)
+}
+
+function handleHeaderAutosize(allColumns = false) {
+  const target = headerContextMenuColumn.value
+  if (!target) return
+  const columns = allColumns
+    ? table.getAllLeafColumns().filter((column) => column.id !== SELECT_COLUMN_ID && column.getIsVisible())
+    : [target]
+  const measured = Object.fromEntries(columns.map((column) => [column.id, measureColumnWidth(column)]))
+  setColumnSizingState((current) => ({ ...current, ...measured }))
+  closeHeaderContextMenu()
+}
+
+function handleHeaderGrouping() {
+  const column = headerContextMenuColumn.value
+  if (!column?.getCanGroup()) return
+  toggleGrouping(column.id)
+  closeHeaderContextMenu()
+}
+
+function handleHeaderHideColumn() {
+  const column = headerContextMenuColumn.value
+  if (!column?.getCanHide()) return
+  column.toggleVisibility(false)
+  closeHeaderContextMenu()
+}
+
 function handleGridContextMenu(event: MouseEvent) {
   event.preventDefault()
 
@@ -827,6 +1066,7 @@ function handleGridContextMenu(event: MouseEvent) {
 function handleTableScroll() {
   closeFilterMenu()
   closeContextMenu()
+  closeHeaderContextMenu()
 }
 
 function handleContextEditCell() {
@@ -843,15 +1083,8 @@ async function handleContextCopySelection() {
   focusGrid()
 }
 
-function handleContextSelectRow() {
-  const target = contextMenuTarget.value
-  if (!target) return
-
-  selectedCells.value = new Set()
-  selectedRows.value = new Set([target.rowId])
-  anchorCell.value = null
-  focusCell.value = null
-  syncTanStackRowSelection(selectedRows.value)
+async function handleContextCopySelectionWithHeaders() {
+  await copySelectionToClipboard(true)
   closeContextMenu()
   focusGrid()
 }
@@ -871,17 +1104,8 @@ function handleContextRevertCell() {
   focusGrid()
 }
 
-function handleContextExportCsv() {
-  exportCsv()
-  closeContextMenu()
-  focusGrid()
-}
-
-function handleContextPinColumn(pin: 'left' | 'right' | false) {
-  const target = contextMenuTarget.value
-  if (!target || !contextMenuCanPin.value) return
-
-  target.column.pin(pin)
+function handleContextExportExcel() {
+  void exportExcel()
   closeContextMenu()
   focusGrid()
 }
@@ -942,14 +1166,68 @@ function getGroupedPageRows(rows: Row<TData>[], pageStart: number, pageEnd: numb
 }
 
 // ── Grouping / Drag-and-drop ───────────────────────────────────────────────────
+const draggedColumnId = ref<string | null>(null)
+const dropTargetColumnId = ref<string | null>(null)
+const dropPosition = ref<'left' | 'right' | null>(null)
+
 function handleHeaderDragStart(event: DragEvent, column: Column<TData, unknown>) {
-  if (!column.getCanGroup()) {
+  if (column.id === SELECT_COLUMN_ID) {
+    event.preventDefault()
+    return
+  }
+  const canGroup = column.getCanGroup()
+  if (!enableColumnReorder.value && !canGroup) {
     event.preventDefault()
     return
   }
   event.dataTransfer?.setData('text/plain', column.id)
   event.dataTransfer?.setData('application/x-data-grid-column', column.id)
+  if (enableColumnReorder.value) {
+    event.dataTransfer?.setData('application/x-data-grid-reorder', column.id)
+  }
   if (event.dataTransfer) event.dataTransfer.effectAllowed = 'copyMove'
+  draggedColumnId.value = column.id
+}
+
+function handleHeaderDragOver(event: DragEvent, targetColumn: Column<TData, unknown>) {
+  if (!enableColumnReorder.value || !draggedColumnId.value || draggedColumnId.value === targetColumn.id || targetColumn.id === SELECT_COLUMN_ID) return
+  event.preventDefault()
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  dropPosition.value = event.clientX < rect.left + rect.width / 2 ? 'left' : 'right'
+  dropTargetColumnId.value = targetColumn.id
+}
+
+function handleHeaderDragLeave(event: DragEvent) {
+  const target = event.currentTarget as HTMLElement
+  const related = event.relatedTarget as HTMLElement | null
+  if (related && target.contains(related)) return
+  dropTargetColumnId.value = null
+  dropPosition.value = null
+}
+
+function handleHeaderDrop(event: DragEvent, targetColumn: Column<TData, unknown>) {
+  if (!enableColumnReorder.value) return
+  event.preventDefault()
+  const sourceId = draggedColumnId.value
+  if (!sourceId || sourceId === targetColumn.id || sourceId === SELECT_COLUMN_ID || targetColumn.id === SELECT_COLUMN_ID) {
+    resetReorderState()
+    return
+  }
+  const allLeafIds = table.getAllLeafColumns().map((col) => col.id).filter((id) => id !== SELECT_COLUMN_ID)
+  const currentOrder = columnOrder.value.length ? columnOrder.value : allLeafIds
+  const filtered = currentOrder.filter((id) => id !== sourceId)
+  const targetIndex = filtered.indexOf(targetColumn.id)
+  const insertAt = dropPosition.value === 'left' ? targetIndex : targetIndex + 1
+  const nextOrder = [...filtered.slice(0, insertAt), sourceId, ...filtered.slice(insertAt)]
+  setColumnOrderState(nextOrder)
+  nextTick(() => table.resetColumnSizing())
+  resetReorderState()
+}
+
+function resetReorderState() {
+  draggedColumnId.value = null
+  dropTargetColumnId.value = null
+  dropPosition.value = null
 }
 
 function handleGroupDrop(event: DragEvent) {
@@ -974,7 +1252,7 @@ function getSortIcon(column: Column<TData, unknown>) {
   const sorted = column.getIsSorted()
   if (sorted === 'asc') return 'pi pi-sort-up-fill'
   if (sorted === 'desc') return 'pi pi-sort-down-fill'
-  return 'pi pi-sort-alt'
+  return ''
 }
 
 function getAriaSort(column: Column<TData, unknown>) {
@@ -1010,6 +1288,17 @@ function getRowStyle(row: Row<TData>) {
 }
 
 // ── Reset ──────────────────────────────────────────────────────────────────────
+function clearColumnStorage() {
+  removeFromStorage('columnSizing')
+  removeFromStorage('columnOrder')
+}
+
+function resetColumnsState() {
+  clearColumnStorage()
+  table.resetColumnOrder()
+  table.resetColumnSizing()
+}
+
 function resetTableState() {
   resetGlobalFilterState('')
   resetFilterState()
@@ -1021,7 +1310,6 @@ function resetTableState() {
   selectedRows.value = new Set()
   resetGroupingState()
   resetExpandedState()
-  resetColumnSizingState()
   columnPinning.value = getDefaultColumnPinning()
   resetPaginationState()
 }
@@ -1072,10 +1360,17 @@ function handleDocumentPointerDown(event: PointerEvent) {
   if (!isInsidePopupOrTrigger(target, '.data-grid-context-menu')) {
     closeContextMenu()
   }
+
+  if (!isInsidePopupOrTrigger(target, '.data-grid-header-context-menu')) {
+    closeHeaderContextMenu()
+  }
 }
 
 function handleDocumentKeyDown(event: KeyboardEvent) {
-  if (event.key === 'Escape') closeContextMenu()
+  if (event.key === 'Escape') {
+    closeContextMenu()
+    closeHeaderContextMenu()
+  }
 }
 
 // ── Watchers ───────────────────────────────────────────────────────────────────
@@ -1125,6 +1420,7 @@ onBeforeUnmount(() => {
     role="region"
     tabindex="0"
     :aria-label="ariaLabel"
+    :aria-busy="isDataLoading || undefined"
     @copy="handleCopy"
     @keydown="handleKeyDown"
   >
@@ -1132,8 +1428,8 @@ onBeforeUnmount(() => {
       v-model:columns-menu-open="columnsMenuOpen"
       v-model:options-menu-open="optionsMenuOpen"
       :active-filters-count="activeFiltersCount"
-      :available-grouping-options="availableGroupingOptions"
       :column-labels="columnLabels"
+      :toolbar-mode="props.toolbarMode"
       :global-filter-input="globalFilterInput"
       :grouping="grouping"
       :is-global-filter-pending="isGlobalFilterPending"
@@ -1142,14 +1438,16 @@ onBeforeUnmount(() => {
       :selected-cell-count="selectedCellCount"
       :selected-count="selectedCount"
       :table="table"
+      :copy-all="copyAllToClipboard"
+      :clear-selection="clearSelection"
       :flush-global-filter="flushGlobalFilter"
       :get-grouping-label="getGroupingLabel"
       :handle-group-drop="handleGroupDrop"
       :remove-grouping="removeGrouping"
+      :reset-columns-state="resetColumnsState"
       :reset-table-state="resetTableState"
-      :toggle-grouping="toggleGrouping"
       :update-global-filter="updateGlobalFilter"
-      :export-csv="exportCsv"
+      :export-excel="exportExcel"
     />
 
     <div
@@ -1158,11 +1456,6 @@ onBeforeUnmount(() => {
       @scroll="handleTableScroll"
       @contextmenu="handleGridContextMenu"
     >
-      <div v-if="isDataLoading" class="table-loader" role="status" aria-live="polite">
-        <span class="loader-spinner" />
-        <span>{{ mergedI18n.loadingText }}</span>
-      </div>
-
       <table
         role="grid"
         :aria-label="ariaLabel"
@@ -1181,10 +1474,12 @@ onBeforeUnmount(() => {
           :column-labels="columnLabels"
           :filter-panel-style="filterPanelStyle"
           :grid-id="gridId"
+          :density="density"
           :open-filter-id="openFilterId"
           :option-search="optionSearch"
           :select-column-id="SELECT_COLUMN_ID"
           :table="table"
+          :are-all-visible-rows-selected="areAllVisibleRowsSelected"
           :are-visible-facet-options-selected="areVisibleFacetOptionsSelected"
           :clear-column-filter="clearColumnFilter"
           :format-number="formatNumber"
@@ -1198,6 +1493,8 @@ onBeforeUnmount(() => {
           :handle-select-all-visible-rows="handleSelectAllVisibleRows"
           :has-column-filter="hasColumnFilter"
           :is-numeric-filter-column="isNumericFilterColumn"
+          :is-date-filter-column="isDateFilterColumn"
+          :set-date-boundary="setDateBoundary"
           :set-filter-operator="setFilterOperator"
           :set-filter-query="setFilterQuery"
           :set-numeric-boundary="setNumericBoundary"
@@ -1206,6 +1503,14 @@ onBeforeUnmount(() => {
           :toggle-all-facet-values="toggleAllFacetValues"
           :toggle-facet-value="toggleFacetValue"
           :toggle-filter-menu="toggleFilterMenu"
+          :enable-column-reorder="enableColumnReorder"
+          :drop-target-column-id="dropTargetColumnId"
+          :drop-position="dropPosition"
+          :handle-header-drag-over="handleHeaderDragOver"
+          :handle-header-drag-leave="handleHeaderDragLeave"
+          :handle-header-drop="handleHeaderDrop"
+          :handle-header-context-menu="handleHeaderContextMenu"
+          :reset-reorder-state="resetReorderState"
           @close-filter="openFilterId = null"
           @update:option-search="setOptionSearch"
         />
@@ -1229,7 +1534,7 @@ onBeforeUnmount(() => {
             :visible-grid-column-count="visibleGridColumnCount"
             :row-number="getRowNumber(row)"
             :select-column-id="SELECT_COLUMN_ID"
-            :is-row-selected="isRowSelected(row.id)"
+            :is-row-selected="selectionMode !== 'none' && isRowSelected(row.id)"
             :set-editor-input="setEditorInput"
             :format-number="formatNumber"
             :get-aria-row-index="getAriaRowIndex"
@@ -1237,8 +1542,9 @@ onBeforeUnmount(() => {
             :get-row-style="getRowStyle as any"
             :is-readonly-cell="isReadonlyCell as any"
             :is-numeric-column="isNumericColumn"
-            :is-cell-selected="isCellSelected"
-            :is-active-cell="isActiveCell"
+            :is-cell-selected="selectionMode === 'cell' ? isCellSelected : () => false"
+            :is-active-cell="selectionMode === 'cell' ? isActiveCell : () => false"
+            :get-cell-selection-edges="selectionMode === 'cell' ? getCellSelectionEdges : () => undefined"
             :has-pending-edit="hasPendingEdit"
             :cell-key="cellKey"
             :get-skeleton-width="getSkeletonWidth"
@@ -1254,11 +1560,19 @@ onBeforeUnmount(() => {
             :get-cell-tone="getCellTone as any"
             :get-meter-width="getMeterWidth"
             :get-cell-value-updater="getCellValueUpdater"
-            :handle-cell-pointer-down="(e, r, c) => handleCellPointerDown(e, r as any, c, SELECT_COLUMN_ID)"
-            :handle-cell-pointer-enter="handleCellPointerEnter as any"
+            :handle-cell-pointer-down="selectionMode === 'cell'
+              ? ((e, r, c) => handleCellPointerDown(e, r as any, c, SELECT_COLUMN_ID))
+              : selectionMode === 'row'
+                ? ((e, r) => handleRowPointerDown(e, r as any))
+                : (() => {})"
+            :handle-cell-pointer-enter="selectionMode === 'cell'
+              ? (handleCellPointerEnter as any)
+              : selectionMode === 'row'
+                ? ((r) => handleRowPointerEnter(r as any))
+                : (() => {})"
             :start-cell-edit="startCellEdit as any"
-            :handle-row-pointer-down="handleRowPointerDown as any"
-            :handle-row-pointer-enter="handleRowPointerEnter as any"
+            :handle-row-pointer-down="selectionMode !== 'none' ? (handleRowPointerDown as any) : (() => {})"
+            :handle-row-pointer-enter="selectionMode !== 'none' ? (handleRowPointerEnter as any) : (() => {})"
             :commit-edit="commitEdit"
             :cancel-edit="cancelEdit"
             :revert-cell-edit="revertCellEdit"
@@ -1283,8 +1597,100 @@ onBeforeUnmount(() => {
 
     <Teleport to="body">
       <div
+        v-if="headerContextMenuOpen && headerContextMenuColumn"
+        class="data-grid-popup data-grid-context-menu data-grid-header-context-menu"
+        :class="`data-grid-${density}`"
+        role="menu"
+        tabindex="-1"
+        :aria-label="`${mergedI18n.contextMenu}: ${columnLabels[headerContextMenuColumn.id] ?? headerContextMenuColumn.id}`"
+        :style="headerContextMenuStyle"
+        @click.stop
+        @pointerdown.stop
+        @contextmenu.prevent
+      >
+        <button class="context-menu-item" type="button" role="menuitem" :disabled="!headerContextMenuColumn.getCanSort()" @click="handleHeaderSort(false)">
+          <i class="pi pi-sort-amount-up-alt" />
+          <span>{{ mergedI18n.sortAscending }}</span>
+        </button>
+        <button class="context-menu-item" type="button" role="menuitem" :disabled="!headerContextMenuColumn.getCanSort()" @click="handleHeaderSort(true)">
+          <i class="pi pi-sort-amount-down" />
+          <span>{{ mergedI18n.sortDescending }}</span>
+        </button>
+        <button v-if="headerContextMenuColumn.getIsSorted()" class="context-menu-item" type="button" role="menuitem" @click="handleHeaderClearSort">
+          <i class="pi pi-sort-alt-slash" />
+          <span>{{ mergedI18n.clearSorting }}</span>
+        </button>
+
+        <span class="context-menu-separator" role="separator" />
+
+        <div
+          class="context-menu-submenu-wrap"
+          @mouseenter="headerPinSubmenuOpen = true"
+          @mouseleave="headerPinSubmenuOpen = false"
+        >
+          <button
+            class="context-menu-item context-menu-submenu-trigger"
+            :class="{ active: headerContextPinState !== false }"
+            type="button"
+            role="menuitem"
+            aria-haspopup="menu"
+            :aria-expanded="headerPinSubmenuOpen"
+            :disabled="!headerContextMenuColumn.getCanPin()"
+            @click="headerPinSubmenuOpen = !headerPinSubmenuOpen"
+          >
+            <i class="pi pi-thumbtack" />
+            <span>{{ mergedI18n.pinColumn }}</span>
+            <i class="pi pi-angle-right submenu-chevron" />
+          </button>
+
+          <div
+            v-if="headerPinSubmenuOpen"
+            class="data-grid-context-menu context-menu-submenu"
+            :class="{ 'open-left': headerPinSubmenuOpenLeft }"
+            role="menu"
+          >
+            <button class="context-menu-item" :class="{ active: headerContextPinState === false }" type="button" role="menuitemradio" :aria-checked="headerContextPinState === false" @click="handleHeaderPin(false)">
+              <i :class="headerContextPinState === false ? 'pi pi-check' : 'pi pi-circle'" />
+              <span>{{ mergedI18n.noPinColumn }}</span>
+            </button>
+            <button class="context-menu-item" :class="{ active: headerContextPinState === 'left' }" type="button" role="menuitemradio" :aria-checked="headerContextPinState === 'left'" @click="handleHeaderPin('left')">
+              <i :class="headerContextPinState === 'left' ? 'pi pi-check' : 'pi pi-angle-double-left'" />
+              <span>{{ mergedI18n.pinColumnLeft }}</span>
+            </button>
+            <button class="context-menu-item" :class="{ active: headerContextPinState === 'right' }" type="button" role="menuitemradio" :aria-checked="headerContextPinState === 'right'" @click="handleHeaderPin('right')">
+              <i :class="headerContextPinState === 'right' ? 'pi pi-check' : 'pi pi-angle-double-right'" />
+              <span>{{ mergedI18n.pinColumnRight }}</span>
+            </button>
+          </div>
+        </div>
+
+        <span class="context-menu-separator" role="separator" />
+
+        <button class="context-menu-item" type="button" role="menuitem" @click="handleHeaderAutosize(false)">
+          <i class="pi pi-arrows-h" />
+          <span>{{ mergedI18n.autosizeColumn }}</span>
+        </button>
+        <button class="context-menu-item" type="button" role="menuitem" @click="handleHeaderAutosize(true)">
+          <i class="pi pi-table" />
+          <span>{{ mergedI18n.autosizeAllColumns }}</span>
+        </button>
+
+        <span class="context-menu-separator" role="separator" />
+
+        <button class="context-menu-item" type="button" role="menuitem" :disabled="!headerContextMenuColumn.getCanHide()" @click="handleHeaderHideColumn">
+          <i class="pi pi-eye-slash" />
+          <span>{{ mergedI18n.hideColumn }}</span>
+        </button>
+        <button class="context-menu-item" type="button" role="menuitem" :disabled="!headerContextMenuColumn.getCanGroup()" @click="handleHeaderGrouping">
+          <i class="pi pi-sitemap" />
+          <span>{{ headerContextMenuColumn.getIsGrouped() ? mergedI18n.ungroupColumn : mergedI18n.groupByColumn }}</span>
+        </button>
+      </div>
+
+      <div
         v-if="contextMenuOpen"
         class="data-grid-popup data-grid-context-menu"
+        :class="`data-grid-${density}`"
         role="menu"
         tabindex="-1"
         :aria-label="mergedI18n.contextMenu"
@@ -1317,10 +1723,11 @@ onBeforeUnmount(() => {
           class="context-menu-item"
           type="button"
           role="menuitem"
-          @click="handleContextSelectRow"
+          :disabled="!contextMenuHasSelection"
+          @click="handleContextCopySelectionWithHeaders"
         >
-          <i class="pi pi-list-check" />
-          <span>{{ mergedI18n.selectRow }}</span>
+          <i class="pi pi-table" />
+          <span>{{ mergedI18n.copySelectionWithHeaders }}</span>
         </button>
         <button
           class="context-menu-item"
@@ -1339,35 +1746,10 @@ onBeforeUnmount(() => {
           class="context-menu-item"
           type="button"
           role="menuitem"
-          :disabled="!contextMenuCanPin"
-          :title="contextMenuColumnLabel"
-          @click="handleContextPinColumn(contextMenuPinState === 'left' ? false : 'left')"
+          @click="handleContextExportExcel"
         >
-          <i class="pi pi-angle-double-left" />
-          <span>{{ contextMenuPinState === 'left' ? mergedI18n.unpinColumn : mergedI18n.pinColumnLeft }}</span>
-        </button>
-        <button
-          class="context-menu-item"
-          type="button"
-          role="menuitem"
-          :disabled="!contextMenuCanPin"
-          :title="contextMenuColumnLabel"
-          @click="handleContextPinColumn(contextMenuPinState === 'right' ? false : 'right')"
-        >
-          <i class="pi pi-angle-double-right" />
-          <span>{{ contextMenuPinState === 'right' ? mergedI18n.unpinColumn : mergedI18n.pinColumnRight }}</span>
-        </button>
-
-        <span class="context-menu-separator" role="separator" />
-
-        <button
-          class="context-menu-item"
-          type="button"
-          role="menuitem"
-          @click="handleContextExportCsv"
-        >
-          <i class="pi pi-file-export" />
-          <span>{{ mergedI18n.exportToCsv }}</span>
+          <i class="pi pi-file-excel" />
+          <span>{{ mergedI18n.exportToExcel }}</span>
         </button>
         <button
           class="context-menu-item"
@@ -1393,27 +1775,44 @@ onBeforeUnmount(() => {
     <DataGridFooter
       class="grid-footer-gap"
       :current-rows-description="currentRowsDescription"
+      :density="density"
       :format-number="formatNumber"
       :has-pending-edits="hasPendingEdits"
       :is-paginated="isPaginated"
       :is-saving-edits="isSavingEdits"
       :page-count="pageCount"
       :page-size-options="pageSizeOptions"
+      :show-page-size-selector="props.showPageSizeSelector"
+      :summary-position="props.footerSummaryPosition"
       :pending-edit-count="pendingEditCount"
       :pagination="pagination"
       :revert-pending-changes="revertPendingChanges"
       :row-virtualizer="rowVirtualizer"
       :save-error="saveError"
       :save-pending-changes="savePendingChanges"
+      :selected-count="selectedCount"
+      :selected-cell-count="selectedCellCount"
       :show-edit-actions="showEditActions"
       :table="footerTable"
       :visible-rows-length="visibleRows.length"
-    />
+    >
+      <template #start>
+        <slot name="footer-start" />
+      </template>
+    </DataGridFooter>
+
+    <div v-if="isDataLoading" class="grid-loading-mask" role="status" aria-live="polite">
+      <div class="grid-loading-card">
+        <span class="loader-spinner" aria-hidden="true" />
+        <span>{{ mergedI18n.loadingText }}</span>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .data-grid {
+  position: relative;
   display: flex;
   flex-direction: column;
   color-scheme: light;
@@ -1429,30 +1828,6 @@ onBeforeUnmount(() => {
 
 .data-grid.data-grid-striped-rows {
   --data-grid-striped-row-background: var(--dg-surface-hover);
-}
-
-.data-grid.data-grid-dense {
-  --data-grid-row-height: 40px;
-  --data-grid-header-height: 38px;
-  --data-grid-group-header-height: 30px;
-  --data-grid-cell-padding-x: 8px;
-  --data-grid-cell-font-size: 0.8rem;
-  --data-grid-cell-gap: 6px;
-  --data-grid-row-selector-height: 22px;
-  --data-grid-editor-height: 28px;
-  --data-grid-avatar-size: 22px;
-  --data-grid-avatar-font-size: 0.68rem;
-  --data-grid-pill-height: 21px;
-  --data-grid-pill-min-width: 36px;
-  --data-grid-meter-width: 54px;
-  --data-grid-meter-height: 6px;
-  --data-grid-row-count-height: 18px;
-  --data-grid-toolbar-input-height: 32px;
-  --data-grid-group-toolbar-min-height: 28px;
-  --data-grid-group-chip-height: 22px;
-  --data-grid-group-chip-font-size: 0.72rem;
-  --data-grid-group-chip-padding-x: 7px;
-  --data-grid-footer-font-size: 0.78rem;
 }
 
 .data-grid.data-grid-dense.data-grid-striped-rows {
@@ -1472,10 +1847,13 @@ onBeforeUnmount(() => {
 }
 
 .data-grid :deep(.p-select-label) {
+  display: flex !important;
+  align-items: center !important;
   background: transparent !important;
   min-width: 0;
   overflow: hidden;
-  padding-left: 0.75rem !important;
+  padding-left: var(--data-grid-control-padding-x) !important;
+  padding-block: 0 !important;
 }
 
 .data-grid :deep(.p-inputtext),
@@ -1499,15 +1877,24 @@ onBeforeUnmount(() => {
   color: var(--dg-text-muted) !important;
 }
 
-.data-grid.data-grid-dense :deep(.p-inputtext),
-.data-grid.data-grid-dense :deep(.p-select) {
-  min-height: 30px;
-  font-size: 0.8rem;
+.data-grid :deep(.p-select-dropdown) {
+  width: var(--data-grid-select-dropdown-width);
 }
 
-.data-grid.data-grid-dense :deep(.p-button) {
-  min-height: 30px;
-  font-size: 0.78rem;
+.data-grid :deep(.p-inputtext),
+.data-grid :deep(.p-select) {
+  height: var(--data-grid-control-height);
+  min-height: var(--data-grid-control-height);
+  font-size: var(--data-grid-control-font-size);
+}
+
+.data-grid :deep(.p-inputtext) {
+  padding-block: 0;
+}
+
+.data-grid :deep(.p-button) {
+  min-height: var(--data-grid-control-height);
+  font-size: var(--data-grid-control-font-size);
   padding-block: 0.25rem;
 }
 
@@ -1531,6 +1918,10 @@ onBeforeUnmount(() => {
   user-select: none;
 }
 
+.data-grid-toolbar-compact .table-shell {
+  border-radius: var(--dg-radius);
+}
+
 :global(.data-grid-context-menu) {
   position: fixed;
   z-index: 1200;
@@ -1550,7 +1941,7 @@ onBeforeUnmount(() => {
   grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  min-height: var(--data-grid-menu-item-height, 32px);
   width: 100%;
   border: 0;
   border-radius: var(--dg-radius);
@@ -1558,8 +1949,8 @@ onBeforeUnmount(() => {
   color: var(--dg-text-secondary);
   cursor: pointer;
   font: inherit;
-  font-size: 0.82rem;
-  font-weight: 800;
+  font-size: var(--data-grid-menu-font-size, 0.82rem);
+  font-weight: 400;
   letter-spacing: 0;
   padding: 0 9px;
   text-align: left;
@@ -1583,6 +1974,35 @@ onBeforeUnmount(() => {
   background: var(--dg-surface-raised);
   color: var(--dg-text);
   outline: none;
+}
+
+:global(.data-grid-context-menu .context-menu-item.active) {
+  background: var(--dg-accent-bg);
+  color: var(--dg-accent);
+}
+
+:global(.context-menu-submenu-wrap) {
+  position: relative;
+}
+
+:global(.data-grid-context-menu .context-menu-submenu-trigger) {
+  grid-template-columns: 20px minmax(0, 1fr) 14px;
+}
+
+:global(.data-grid-context-menu .submenu-chevron) {
+  font-size: 0.7rem;
+}
+
+:global(.data-grid-context-menu .context-menu-submenu) {
+  position: absolute;
+  top: -6px;
+  left: calc(100% + 4px);
+  min-width: 196px;
+}
+
+:global(.data-grid-context-menu .context-menu-submenu.open-left) {
+  right: calc(100% + 4px);
+  left: auto;
 }
 
 :global(.data-grid-context-menu .context-menu-item:hover i),
@@ -1610,16 +2030,25 @@ onBeforeUnmount(() => {
   background: var(--dg-border);
 }
 
-.table-loader {
-  position: sticky;
-  top: 52px;
-  left: 0;
-  z-index: 12;
+.grid-loading-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--dg-surface) 78%, transparent);
+  border-radius: var(--dg-radius-lg);
+  backdrop-filter: blur(1px);
+  cursor: progress;
+}
+
+.grid-loading-card {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  min-width: 220px;
-  height: 42px;
+  min-width: 180px;
+  min-height: 46px;
   margin: 12px;
   border: 1px solid var(--dg-loader-border);
   border-radius: var(--dg-radius-lg);
@@ -1632,9 +2061,9 @@ onBeforeUnmount(() => {
 }
 
 .loader-spinner {
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--dg-accent-border);
+  width: 20px;
+  height: 20px;
+  border: 2.5px solid var(--dg-accent-border);
   border-top-color: var(--dg-accent);
   border-radius: var(--dg-radius-pill);
   animation: spin 0.75s linear infinite;
@@ -1651,7 +2080,7 @@ table {
   border-collapse: separate;
   border-spacing: 0;
   color: var(--dg-text-table);
-  font-size: 0.88rem;
+  font-size: var(--data-grid-base-font-size, 0.88rem);
   table-layout: fixed;
 }
 

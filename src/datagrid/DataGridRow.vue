@@ -32,6 +32,7 @@ const props = defineProps<{
   isNumericColumn: (columnId: string) => boolean
   isCellSelected: (rowId: string, columnId: string) => boolean
   isActiveCell: (rowId: string, columnId: string) => boolean
+  getCellSelectionEdges: (rowId: string, columnId: string) => Record<string, boolean> | undefined
   hasPendingEdit: (key: string) => boolean
   cellKey: (rowId: string, columnId: string) => string
   getSkeletonWidth: (columnId: string, index: number) => string
@@ -71,7 +72,7 @@ const draft = computed({
 })
 
 const groupedCell = computed(() => props.row.getAllCells().find((cell) => cell.getIsGrouped()))
-const groupedColumnId = computed(() => groupedCell.value?.column.id ?? '')
+const groupedColumnId = computed(() => props.row.groupingColumnId ?? groupedCell.value?.column.id ?? '')
 function getColumnStyle(column: Column<TData, unknown>) {
   const isPinned = column.getIsPinned()
   if (!isPinned) return undefined
@@ -84,7 +85,6 @@ function getColumnStyle(column: Column<TData, unknown>) {
   }
 }
 
-const groupedColumnLabel = computed(() => props.getColumnConfig(groupedColumnId.value)?.header ?? groupedColumnId.value)
 const groupedLabel = computed(() =>
   groupedColumnId.value ? props.getGroupedCellLabel(props.row, groupedColumnId.value) : String(props.row.id)
 )
@@ -117,9 +117,8 @@ function editorInputRef(el: Element | ComponentPublicInstance | null) {
         @click="row.getToggleExpandedHandler()()"
       >
         <i :class="row.getIsExpanded() ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" />
-        <span class="group-row-column">{{ groupedColumnLabel }}</span>
         <span class="group-row-label">{{ groupedLabel }}</span>
-        <span class="row-count">{{ formatNumber(groupedLeafCount) }}</span>
+        <span class="row-count">{{ formatNumber(groupedLeafCount) }} {{ i18n.rows }}</span>
       </button>
     </td>
   </tr>
@@ -143,16 +142,19 @@ function editorInputRef(el: Element | ComponentPublicInstance | null) {
       :aria-selected="(isRowSelected || isCellSelected(row.id, cell.column.id)) || undefined"
       :role="cell.column.id === selectColumnId ? 'rowheader' : 'gridcell'"
       :style="getColumnStyle(cell.column) as any"
-      :class="{
-        'select-column': cell.column.id === selectColumnId,
-        'numeric-cell': isNumericColumn(cell.column.id),
-        'placeholder-cell': cell.getIsPlaceholder(),
-        'cell-selected': isCellSelected(row.id, cell.column.id),
-        'cell-active': isActiveCell(row.id, cell.column.id),
-        'cell-editing': editingCell?.rowId === row.id && editingCell?.columnId === cell.column.id,
-        'cell-dirty': hasPendingEdit(cellKey(row.id, cell.column.id)),
-        'cell-readonly': cell.column.id !== selectColumnId && isReadonlyCell(row, cell.column.id),
-      }"
+      :class="[
+        {
+          'select-column': cell.column.id === selectColumnId,
+          'numeric-cell': isNumericColumn(cell.column.id),
+          'placeholder-cell': cell.getIsPlaceholder(),
+          'cell-selected': isCellSelected(row.id, cell.column.id),
+          'cell-active': isActiveCell(row.id, cell.column.id),
+          'cell-editing': editingCell?.rowId === row.id && editingCell?.columnId === cell.column.id,
+          'cell-dirty': hasPendingEdit(cellKey(row.id, cell.column.id)),
+          'cell-readonly': cell.column.id !== selectColumnId && isReadonlyCell(row, cell.column.id),
+        },
+        getCellSelectionEdges(row.id, cell.column.id),
+      ]"
       @pointerdown="handleCellPointerDown($event, row, cell.column.id)"
       @pointerenter="handleCellPointerEnter(row, cell.column.id)"
       @dblclick="startCellEdit(row, cell.column.id)"
@@ -162,13 +164,15 @@ function editorInputRef(el: Element | ComponentPublicInstance | null) {
         class="row-selector"
         :class="{ active: isRowSelected }"
         type="button"
-        :title="`Seleccionar fila ${row.id}`"
-        :aria-label="`Seleccionar fila ${row.id}`"
+        :title="`${i18n.selectRow} ${row.id}`"
+        :aria-label="`${i18n.selectRow} ${row.id}`"
         :aria-pressed="isRowSelected"
         @pointerdown.stop="handleRowPointerDown($event, row)"
         @pointerenter="handleRowPointerEnter(row)"
       >
-        {{ formatNumber(rowNumber ?? virtualRowIndex + 1) }}
+        <span class="selector-checkbox" :class="{ checked: isRowSelected }">
+          <i v-if="isRowSelected" class="pi pi-check" />
+        </span>
       </button>
 
       <span
@@ -206,7 +210,7 @@ function editorInputRef(el: Element | ComponentPublicInstance | null) {
         >
           <i :class="row.getIsExpanded() ? 'pi pi-chevron-down' : 'pi pi-chevron-right'" />
           <span>{{ getGroupedCellLabel(row, cell.column.id) }}</span>
-          <span class="row-count">{{ formatNumber(row.subRows.length) }}</span>
+          <span class="row-count">{{ formatNumber(row.subRows.length) }} {{ i18n.rows }}</span>
         </button>
       </template>
 
@@ -296,7 +300,16 @@ tr.row-striped td {
   background: var(--data-grid-striped-row-background, var(--data-grid-row-background, var(--dg-surface)));
 }
 
+tr.group-row td {
+  background: var(--dg-surface-raised);
+  border-bottom: 1px solid var(--dg-border-strong);
+}
+
 tr:hover td {
+  background: var(--dg-surface-hover);
+}
+
+tr.group-row:hover td {
   background: var(--dg-surface-hover);
 }
 
@@ -309,8 +322,29 @@ td.cell-selected {
   background: var(--dg-surface-selected) !important;
 }
 
-td.cell-active {
-  box-shadow: inset 0 0 0 1px var(--dg-accent)85;
+td.cell-selected::before {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border: 1px solid transparent;
+  content: '';
+  pointer-events: none;
+}
+
+td.cell-selection-top::before {
+  border-top-color: var(--dg-accent);
+}
+
+td.cell-selection-right::before {
+  border-right-color: var(--dg-accent);
+}
+
+td.cell-selection-bottom::before {
+  border-bottom-color: var(--dg-accent);
+}
+
+td.cell-selection-left::before {
+  border-left-color: var(--dg-accent);
 }
 
 td.cell-editing {
@@ -458,9 +492,38 @@ tr.group-row .group-row-cell {
 .row-selector:hover,
 .row-selector.active,
 tr.selected .row-selector {
-  border-color: var(--dg-accent-border);
-  background: var(--dg-accent-surface);
+  border-color: transparent;
+  background: transparent;
   color: var(--dg-accent);
+}
+
+.selector-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--dg-border-strong);
+  border-radius: 3px;
+  background: var(--dg-surface);
+  color: #fff;
+  font-size: 10px;
+}
+
+.selector-checkbox i {
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.row-selector:hover .selector-checkbox,
+.row-selector.active .selector-checkbox,
+tr.selected .selector-checkbox {
+  border-color: var(--dg-accent);
+}
+
+.selector-checkbox.checked {
+  border-color: var(--dg-accent);
+  background: var(--dg-accent);
 }
 
 .cell-editor {
@@ -592,7 +655,7 @@ tr.selected .row-selector {
 .group-row-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   height: 100%;
   border: 0;
@@ -601,34 +664,20 @@ tr.selected .row-selector {
   cursor: pointer;
   font: inherit;
   font-size: var(--data-grid-cell-font-size, 0.9rem);
-  font-weight: 600;
+  font-weight: 700;
   padding: 0;
   text-align: left;
-  transition: opacity 0.2s;
+  transition: color 0.15s ease;
 }
 
 .group-row-toggle:hover {
-  opacity: 0.85;
+  color: var(--dg-accent);
 }
 
 .group-row-toggle i {
-  color: var(--dg-text-muted);
-  font-size: 0.8rem;
-  transition: transform 0.2s ease, color 0.2s;
-}
-
-.group-row-toggle:hover i {
-  color: var(--dg-text-heading);
-}
-
-.group-row-column {
-  color: var(--dg-text-muted);
-  font-size: 0.85rem;
-  font-weight: 500;
-}
-
-.group-row-column::after {
-  content: ':';
+  color: var(--dg-accent);
+  font-size: 0.78rem;
+  transition: transform 0.2s ease;
 }
 
 .group-row-label {

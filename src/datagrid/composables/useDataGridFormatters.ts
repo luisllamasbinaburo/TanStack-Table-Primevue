@@ -1,6 +1,7 @@
 import { computed, type Ref } from 'vue'
 import type { Row } from '@tanstack/vue-table'
 import type { DataGridColumn, DataGridTone } from '../types'
+import { parseDateValue } from '../filters'
 
 export function useDataGridFormatters<TData extends object>(
   locale: Ref<string>,
@@ -45,8 +46,8 @@ export function useDataGridFormatters<TData extends object>(
     if (column?.type === 'currency') return currencyFormatter.value.format(Number(value))
     if (column?.type === 'number') return formatNumber(Number(value))
     if (column?.type === 'date') {
-      const date = new Date(String(value))
-      return Number.isNaN(date.getTime()) ? String(value) : dateFormatter.value.format(date)
+      const timestamp = parseDateValue(value)
+      return timestamp == null ? String(value) : dateFormatter.value.format(new Date(timestamp))
     }
 
     return String(value)
@@ -68,6 +69,9 @@ export function useDataGridFormatters<TData extends object>(
     if (column?.aggregateFormat) {
       return column.aggregateFormat({ column, value })
     }
+
+    if (Array.isArray(column?.aggregation)) return String(value)
+    if (column?.aggregation === 'count') return formatNumber(Number(value))
 
     return formatCellValue(columnId, value)
   }
@@ -105,7 +109,14 @@ export function useDataGridFormatters<TData extends object>(
   }
 
   function getGroupedCellLabel(row: Row<TData>, columnId: string) {
-    return formatCellValue(columnId, row.getValue(columnId), row.original)
+    const groupPath = [...row.getParentRows(), row].filter((groupRow) => groupRow.getIsGrouped())
+    if (!groupPath.length) return formatCellValue(columnId, row.getValue(columnId), row.original)
+
+    return groupPath.map((groupRow) => {
+      const groupColumnId = groupRow.groupingColumnId ?? columnId
+      const value = groupRow.groupingValue ?? groupRow.getValue(groupColumnId)
+      return formatCellValue(groupColumnId, value, groupRow.original)
+    }).join(' > ')
   }
 
   return {

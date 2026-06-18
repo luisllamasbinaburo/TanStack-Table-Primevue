@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { inject, type ComputedRef } from 'vue'
 import type { PaginationState } from '@tanstack/vue-table'
-import type { DataGridI18n } from './types'
+import type { DataGridDensity, DataGridFooterSummaryPosition, DataGridI18n } from './types'
 import Button from 'primevue/button'
 import Select from 'primevue/select'
 
@@ -21,11 +21,14 @@ type RowVirtualizerLike = {
 
 defineProps<{
   currentRowsDescription: string
+  density: DataGridDensity
   hasPendingEdits: boolean
   isPaginated: boolean
   isSavingEdits: boolean
   pageCount: number
   pageSizeOptions: number[]
+  showPageSizeSelector: boolean
+  summaryPosition: DataGridFooterSummaryPosition
   pendingEditCount: number
   pagination: PaginationState
   rowVirtualizer: RowVirtualizerLike
@@ -45,21 +48,38 @@ const i18n = inject<ComputedRef<DataGridI18n>>('dg-i18n')!
 
 <template>
   <div class="grid-footer">
-    <div class="pagination-info">
-      {{ currentRowsDescription }}
-      <div v-if="selectedCount !== undefined && selectedCount > 0" class="selection-stats">
-        {{ i18n.selectedRows }}: <strong>{{ selectedCount }}</strong>
-        <span v-if="selectedCellCount !== undefined && selectedCellCount > 0" class="cell-stats">
-          ({{ i18n.selectedCells }}: {{ selectedCellCount }})
+    <div class="footer-start">
+      <slot name="start" />
+      <div v-if="summaryPosition === 'left'" class="pagination-info">
+        {{ currentRowsDescription }}
+        <div v-if="selectedCount !== undefined && selectedCount > 0" class="selection-stats">
+          {{ i18n.selectedRows }}: {{ selectedCount }}
+          <span v-if="selectedCellCount !== undefined && selectedCellCount > 0" class="cell-stats">
+            ({{ i18n.selectedCells }}: {{ selectedCellCount }})
+          </span>
+        </div>
+        <span v-if="hasPendingEdits" class="dirty-count">
+          {{ formatNumber(pendingEditCount) }} {{ i18n.pendingChanges }}
         </span>
+        <span v-if="saveError" class="save-error">{{ saveError }}</span>
       </div>
-      <span v-if="hasPendingEdits" class="dirty-count">
-        {{ formatNumber(pendingEditCount) }} {{ i18n.pendingChanges }}
-      </span>
-      <span v-if="saveError" class="save-error">{{ saveError }}</span>
     </div>
 
     <div class="footer-controls">
+      <div v-if="summaryPosition === 'pagination'" class="pagination-info">
+        {{ currentRowsDescription }}
+        <div v-if="selectedCount !== undefined && selectedCount > 0" class="selection-stats">
+          {{ i18n.selectedRows }}: {{ selectedCount }}
+          <span v-if="selectedCellCount !== undefined && selectedCellCount > 0" class="cell-stats">
+            ({{ i18n.selectedCells }}: {{ selectedCellCount }})
+          </span>
+        </div>
+        <span v-if="hasPendingEdits" class="dirty-count">
+          {{ formatNumber(pendingEditCount) }} {{ i18n.pendingChanges }}
+        </span>
+        <span v-if="saveError" class="save-error">{{ saveError }}</span>
+      </div>
+
       <template v-if="showEditActions && hasPendingEdits">
         <Button
           severity="secondary"
@@ -81,9 +101,11 @@ const i18n = inject<ComputedRef<DataGridI18n>>('dg-i18n')!
 
       <template v-if="isPaginated">
         <Select
+          v-if="showPageSizeSelector"
           :model-value="pagination.pageSize"
           :options="pageSizeOptions"
           class="page-size-select"
+          :overlay-class="`data-grid-select-overlay data-grid-${density}`"
           :aria-label="i18n.rowsPerPage"
           @update:model-value="table.setPageSize(Number($event))"
         />
@@ -157,6 +179,13 @@ const i18n = inject<ComputedRef<DataGridI18n>>('dg-i18n')!
   gap: 8px;
 }
 
+.footer-start {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+
 .pagination-info {
   display: inline-flex;
   align-items: center;
@@ -164,7 +193,7 @@ const i18n = inject<ComputedRef<DataGridI18n>>('dg-i18n')!
   gap: 8px;
   color: var(--dg-text-muted);
   font-size: var(--data-grid-footer-font-size, 0.88rem);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .dirty-count {
@@ -184,7 +213,23 @@ const i18n = inject<ComputedRef<DataGridI18n>>('dg-i18n')!
 }
 
 .page-size-select {
-  width: 88px;
+  width: 64px;
+}
+
+:deep(.page-size-select.p-select) {
+  min-height: 28px;
+  height: 28px;
+}
+
+:deep(.page-size-select .p-select-label) {
+  display: flex !important;
+  align-items: center !important;
+  font-size: 0.76rem;
+  padding: 0.3rem 0.4rem;
+}
+
+:deep(.page-size-select .p-select-dropdown) {
+  width: 1.5rem;
 }
 
 @media (max-width: 760px) {
@@ -194,6 +239,10 @@ const i18n = inject<ComputedRef<DataGridI18n>>('dg-i18n')!
   }
 
   .footer-controls {
+    width: 100%;
+  }
+
+  .footer-start {
     width: 100%;
   }
 }

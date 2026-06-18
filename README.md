@@ -10,13 +10,14 @@ An enterprise-grade data grid component built with **Vue 3**, **PrimeVue 4**, an
 - **Column Grouping** — drag columns to group, with aggregate support (sum, avg, count, min, max)
 - **Sorting** — multi-column sorting with custom comparators
 - **Pagination** — standard paginated mode or virtual (scroll-based)
-- **Row Selection** — single and multi-select with keyboard support
+- **Selection Modes** — row, rectangular cell selection, or selection disabled
 - **Excel-like Copy** — copy cells/paste values with clipboard format hooks
-- **Export** — export visible data to CSV
+- **Export** — copy selections with headers or export visible data to Excel
 - **Column Resizing & Reordering** — drag to resize or reorder columns
 - **Column Visibility** — toggle columns on/off
 - **Custom Cell Templates** — Vue slots for full control over cell rendering
-- **Global Search** — fuzzy filtering across all visible columns
+- **Global Search** — búsqueda por inclusión, sin falsos positivos fuzzy, ignorando mayúsculas y acentos
+- **Loading Mask** — bloquea toda la rejilla con una máscara accesible durante la carga
 - **Density Modes** — compact, normal, or custom row height
 - **i18n** — locale and currency formatting via configurable props
 - **Keyboard Navigation** — full keyboard-driven grid interaction

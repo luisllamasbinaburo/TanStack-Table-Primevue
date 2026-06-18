@@ -16,6 +16,7 @@ export type {
   DataGridFilterOperator,
   DataGridFilterType,
   DataGridPaginationMode,
+  DataGridSelectionMode,
   DataGridPendingEdit,
   DataGridProps,
   DataGridReadonly,
@@ -25,4 +26,5 @@ export type {
   DataGridSaveChangesPayload,
   DataGridSelectionChange,
   DataGridTone,
+  DataGridToolbarMode,
 } from './types'

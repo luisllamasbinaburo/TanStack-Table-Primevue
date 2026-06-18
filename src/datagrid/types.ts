@@ -1,5 +1,6 @@
 import type {
   ColumnFiltersState,
+  ColumnOrderState,
   ColumnSizingState,
   ExpandedState,
   GroupingState,
@@ -15,8 +16,11 @@ export type DataGridColumnType = 'text' | 'number' | 'currency' | 'date'
 export type DataGridColumnDisplay = 'text' | 'avatar' | 'tag' | 'pill' | 'meter'
 export type DataGridAggregation = 'sum' | 'mean' | 'median' | 'min' | 'max' | 'count'
 export type DataGridPaginationMode = 'paginated' | 'virtual'
+export type DataGridFooterSummaryPosition = 'left' | 'pagination'
+export type DataGridSelectionMode = 'cell' | 'row' | 'none'
 export type DataGridEditMode = 'buffered' | 'immediate'
-export type DataGridDensity = 'comfortable' | 'dense'
+export type DataGridDensity = 'large' | 'normal' | 'dense'
+export type DataGridToolbarMode = 'default' | 'expanded' | 'compact'
 export type DataGridFilterOperator =
   | 'contains'
   | 'notContains'
@@ -79,7 +83,7 @@ export interface DataGridColumn<TData extends object = Record<string, unknown>> 
   filter?: boolean | DataGridFilterType | DataGridColumnFilter
   editable?: boolean | ((context: DataGridColumnContext<TData>) => boolean)
   readonly?: boolean | ((context: DataGridColumnContext<TData>) => boolean)
-  aggregation?: DataGridAggregation
+  aggregation?: DataGridAggregation | DataGridAggregation[]
   meterMax?: number
   strictOptions?: boolean
   editor?: 'text' | 'number' | 'date'
@@ -147,10 +151,13 @@ export type DataGridRowStyle<TData extends object = Record<string, unknown>> =
 export interface DataGridI18n {
   loadingText: string
   emptyText: string
-  exportToCsv: string
+  exportToExcel: string
   contextMenu: string
   editCell: string
   copySelection: string
+  copySelectionWithHeaders: string
+  copyAll: string
+  copyAllWithHeaders: string
   selectRow: string
   clearSelection: string
   searchPlaceholder: string
@@ -176,9 +183,17 @@ export interface DataGridI18n {
   groupRows: string
   groupBy: string
   dragHeaderHere: string
+  pinColumn: string
   pinColumnLeft: string
   pinColumnRight: string
+  noPinColumn: string
   unpinColumn: string
+  sortAscending: string
+  sortDescending: string
+  clearSorting: string
+  hideColumn: string
+  autosizeColumn: string
+  autosizeAllColumns: string
   undoCellEdit: string
   filterForColumn: string
   closeFilter: string
@@ -200,6 +215,19 @@ export interface DataGridI18n {
   filteredRows: string
   rows: string
   renderedRows: string
+  filterContains: string
+  filterNotContains: string
+  filterStartsWith: string
+  filterEndsWith: string
+  filterEquals: string
+  filterNotEquals: string
+  filterBetween: string
+  filterGreaterThan: string
+  filterGreaterThanOrEqual: string
+  filterLessThan: string
+  filterLessThanOrEqual: string
+  filterValuePlaceholder: string
+  filterTextPlaceholder: string
 }
 
 export interface DataGridProps<TData extends object = Record<string, unknown>> {
@@ -218,8 +246,12 @@ export interface DataGridProps<TData extends object = Record<string, unknown>> {
   emptyText?: string
   verticalLines?: boolean
   stripedRows?: boolean
+  selectionMode?: DataGridSelectionMode
+  toolbarMode?: DataGridToolbarMode
   paginationMode?: DataGridPaginationMode
   pageSizeOptions?: number[]
+  showPageSizeSelector?: boolean
+  footerSummaryPosition?: DataGridFooterSummaryPosition
   rowClass?: DataGridRowClass<TData>
   rowStyle?: DataGridRowStyle<TData>
   sorting?: SortingState
@@ -228,13 +260,17 @@ export interface DataGridProps<TData extends object = Record<string, unknown>> {
   grouping?: GroupingState
   expanded?: ExpandedState
   columnSizing?: ColumnSizingState
+  columnOrder?: ColumnOrderState
   globalFilter?: string
   selection?: DataGridSelectionChange
   pagination?: PaginationState
+  enableColumnReorder?: boolean
+  storageKey?: string
   initialSorting?: SortingState
   initialColumnFilters?: ColumnFiltersState
   initialGrouping?: string[]
   initialColumnVisibility?: VisibilityState
+  initialColumnOrder?: ColumnOrderState
   initialPagination?: PaginationState
   editMode?: DataGridEditMode
   readonly?: DataGridReadonly<TData>
