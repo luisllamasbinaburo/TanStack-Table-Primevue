@@ -228,6 +228,10 @@ export interface DataGridI18n {
   filterLessThanOrEqual: string
   filterValuePlaceholder: string
   filterTextPlaceholder: string
+  filterAddCondition: string
+  filterRemoveCondition: string
+  filterAnd: string
+  filterOr: string
 }
 
 export interface DataGridProps<TData extends object = Record<string, unknown>> {

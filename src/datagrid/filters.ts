@@ -1,12 +1,25 @@
 import type { FilterFn } from '@tanstack/vue-table'
 import type { DataGridFilterOperator } from './types'
 
-export type DataGridFilterValue = {
-  values: string[]
+/** Una condicion de filtro: operador + valor (o rango min/max para "entre"). */
+export type DataGridFilterCondition = {
   operator?: DataGridFilterOperator
   query?: string
   min?: number | string | null
   max?: number | string | null
+}
+
+export type DataGridFilterJoin = 'and' | 'or'
+
+/**
+ * Valor de filtro de una columna. La primera condicion vive en los campos de primer nivel
+ * (compatible con filtros guardados de versiones anteriores); `conditions` anade condiciones
+ * extra que se combinan con `join`. Los valores marcados (`values`) se aplican siempre en Y.
+ */
+export type DataGridFilterValue = DataGridFilterCondition & {
+  values: string[]
+  join?: DataGridFilterJoin
+  conditions?: DataGridFilterCondition[]
 }
 
 export type DataGridFacetOption = {
@@ -76,6 +89,80 @@ function parseDateBoundary(value: unknown, endOfDay: boolean): number | null {
   return parseDateValue(value)
 }
 
+function hasBoundary(value: number | string | null | undefined) {
+  return value != null && value !== '' && (typeof value === 'string' || !Number.isNaN(value))
+}
+
+export function isFilterConditionActive(condition: DataGridFilterCondition) {
+  return Boolean(String(condition.query ?? '').trim()) || hasBoundary(condition.min) || hasBoundary(condition.max)
+}
+
+/** Condiciones de un filtro en orden: la de primer nivel y despues las extra. */
+export function getFilterConditions(filterValue: DataGridFilterValue): DataGridFilterCondition[] {
+  const { operator, query, min, max } = filterValue
+  return [{ operator, query, min, max }, ...(filterValue.conditions ?? [])]
+}
+
+export function isFilterValueActive(filterValue: DataGridFilterValue | undefined) {
+  if (!filterValue) return false
+  return filterValue.values.length > 0 || getFilterConditions(filterValue).some(isFilterConditionActive)
+}
+
+function matchesDateCondition(value: unknown, condition: DataGridFilterCondition, operator: DataGridFilterOperator) {
+  const dateMs = parseDateValue(value)
+  if (dateMs == null) return false
+
+  const query = String(condition.query ?? '').trim()
+  if (query) {
+    const queryStartMs = parseDateBoundary(query, false)
+    const queryEndMs = parseDateBoundary(query, true)
+    if (queryStartMs == null || queryEndMs == null) return false
+    if (operator === 'equals') return dateMs >= queryStartMs && dateMs <= queryEndMs
+    if (operator === 'notEquals') return dateMs < queryStartMs || dateMs > queryEndMs
+    if (operator === 'gt') return dateMs > queryEndMs
+    if (operator === 'gte') return dateMs >= queryStartMs
+    if (operator === 'lt') return dateMs < queryStartMs
+    if (operator === 'lte') return dateMs <= queryEndMs
+  }
+
+  const minMs = hasBoundary(condition.min) ? parseDateBoundary(condition.min, false) : null
+  const maxMs = hasBoundary(condition.max) ? parseDateBoundary(condition.max, true) : null
+  return (minMs == null || dateMs >= minMs) && (maxMs == null || dateMs <= maxMs)
+}
+
+function matchesTextCondition(value: unknown, condition: DataGridFilterCondition, operator: DataGridFilterOperator) {
+  const textValue = normalizeSearchValue(value)
+  const textQuery = normalizeSearchValue(String(condition.query ?? '').trim())
+
+  if (operator === 'startsWith') return textValue.startsWith(textQuery)
+  if (operator === 'endsWith') return textValue.endsWith(textQuery)
+  if (operator === 'equals') return textValue === textQuery
+  if (operator === 'notEquals') return textValue !== textQuery
+  if (operator === 'notContains') return !textValue.includes(textQuery)
+  return textValue.includes(textQuery)
+}
+
+function matchesNumericCondition(value: unknown, condition: DataGridFilterCondition, operator: DataGridFilterOperator) {
+  const numericValue = Number(value)
+  if (!Number.isFinite(numericValue)) return false
+
+  const query = String(condition.query ?? '').trim()
+  if (query) {
+    const queryNumber = Number(query)
+    if (!Number.isFinite(queryNumber)) return false
+    if (operator === 'equals') return numericValue === queryNumber
+    if (operator === 'notEquals') return numericValue !== queryNumber
+    if (operator === 'gt') return numericValue > queryNumber
+    if (operator === 'gte') return numericValue >= queryNumber
+    if (operator === 'lt') return numericValue < queryNumber
+    if (operator === 'lte') return numericValue <= queryNumber
+  }
+
+  const matchesMin = !hasBoundary(condition.min) || numericValue >= Number(condition.min)
+  const matchesMax = !hasBoundary(condition.max) || numericValue <= Number(condition.max)
+  return matchesMin && matchesMax
+}
+
 export function createExcelFilter<TData>(
   isNumericFilterColumn: (columnId: string) => boolean,
   isDateFilterColumn?: (columnId: string) => boolean
@@ -85,80 +172,18 @@ export function createExcelFilter<TData>(
     if (!filterValue) return true
 
     const value = row.getValue(columnId)
-    const query = String(filterValue.query ?? '').trim()
+    if (filterValue.values.length > 0 && !filterValue.values.includes(normalizeFacetValue(value))) return false
+
     const isNumeric = isNumericFilterColumn(columnId)
     const isDate = isDateFilterColumn?.(columnId) ?? false
-    const operator = filterValue.operator ?? (isNumeric || isDate ? 'equals' : 'contains')
-    const normalizedValue = normalizeFacetValue(value)
-    const hasValues = filterValue.values.length > 0
-    const matchesValues = !hasValues || filterValue.values.includes(normalizedValue)
+    const defaultOperator: DataGridFilterOperator = isNumeric || isDate ? 'equals' : 'contains'
+    const matches = isDate ? matchesDateCondition : isNumeric ? matchesNumericCondition : matchesTextCondition
 
-    if (!matchesValues) return false
-
-    // ── Date filter branch ───────────────────────────────────────────────────
-    if (isDate) {
-      const dateMs = parseDateValue(value)
-      if (dateMs == null) return !query && !filterValue.min && !filterValue.max
-
-      if (query) {
-        const queryStartMs = parseDateBoundary(query, false)
-        const queryEndMs = parseDateBoundary(query, true)
-        if (queryStartMs == null || queryEndMs == null) return false
-        if (operator === 'equals') return dateMs >= queryStartMs && dateMs <= queryEndMs
-        if (operator === 'notEquals') return dateMs < queryStartMs || dateMs > queryEndMs
-        if (operator === 'gt') return dateMs > queryEndMs
-        if (operator === 'gte') return dateMs >= queryStartMs
-        if (operator === 'lt') return dateMs < queryStartMs
-        if (operator === 'lte') return dateMs <= queryEndMs
-      }
-
-      const min = filterValue.min
-      const max = filterValue.max
-      const minMs = min != null && min !== '' ? parseDateBoundary(min, false) : null
-      const maxMs = max != null && max !== '' ? parseDateBoundary(max, true) : null
-      const matchesMin = minMs == null || dateMs >= minMs
-      const matchesMax = maxMs == null || dateMs <= maxMs
-      return matchesMin && matchesMax
-    }
-
-    // ── Text filter branch ───────────────────────────────────────────────────
-    if (!isNumeric) {
-      if (!query) return true
-
-      const textValue = normalizeSearchValue(value)
-      const textQuery = normalizeSearchValue(query)
-
-      if (operator === 'startsWith') return textValue.startsWith(textQuery)
-      if (operator === 'endsWith') return textValue.endsWith(textQuery)
-      if (operator === 'equals') return textValue === textQuery
-      if (operator === 'notEquals') return textValue !== textQuery
-      if (operator === 'notContains') return !textValue.includes(textQuery)
-      return textValue.includes(textQuery)
-    }
-
-    // ── Numeric filter branch ────────────────────────────────────────────────
-    const numericValue = Number(value)
-    const min = filterValue.min
-    const max = filterValue.max
-    const hasMin = min != null && (typeof min === 'string' || !Number.isNaN(min))
-    const hasMax = max != null && (typeof max === 'string' || !Number.isNaN(max))
-    const hasNumericConstraint = Boolean(query) || hasMin || hasMax
-
-    if (!Number.isFinite(numericValue)) return !hasNumericConstraint
-
-    const queryNumber = Number(query)
-    if (query && !Number.isFinite(queryNumber)) return false
-
-    if (operator === 'equals' && query) return numericValue === queryNumber
-    if (operator === 'notEquals' && query) return numericValue !== queryNumber
-    if (operator === 'gt' && query) return numericValue > queryNumber
-    if (operator === 'gte' && query) return numericValue >= queryNumber
-    if (operator === 'lt' && query) return numericValue < queryNumber
-    if (operator === 'lte' && query) return numericValue <= queryNumber
-
-    const matchesMin = !hasMin || numericValue >= Number(min!)
-    const matchesMax = !hasMax || numericValue <= Number(max!)
-
-    return matchesMin && matchesMax
+    // Las condiciones vacias no filtran: solo cuentan las que tienen valor.
+    const results = getFilterConditions(filterValue)
+      .filter(isFilterConditionActive)
+      .map((condition) => matches(value, condition, condition.operator ?? defaultOperator))
+    if (!results.length) return true
+    return filterValue.join === 'or' ? results.some(Boolean) : results.every(Boolean)
   }
 }

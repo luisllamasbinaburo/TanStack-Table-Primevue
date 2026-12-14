@@ -6,7 +6,10 @@ import {
   numericFilterOperators,
   textFilterOperators,
   dateFilterOperators,
+  isFilterValueActive,
   type DataGridFacetOption,
+  type DataGridFilterCondition,
+  type DataGridFilterJoin,
   type DataGridFilterValue,
 } from '../filters'
 import type { DataGridColumn, DataGridFilterOperator, DataGridI18n } from '../types'
@@ -49,8 +52,9 @@ export function useDataGridFilters<TData extends object>(
     maxHeight: `calc(100vh - ${filterPanelPosition.value.top + 16}px)`,
   }))
 
+  // Un filtro con condiciones vacias (recien anadidas) no cuenta como activo.
   const activeFiltersCount = computed(() =>
-    options.columnFilters.value.length +
+    options.columnFilters.value.filter((filter) => isFilterValueActive(filter.value as DataGridFilterValue)).length +
     (options.globalFilter.value.trim() ? 1 : 0)
   )
 
@@ -115,6 +119,8 @@ export function useDataGridFilters<TData extends object>(
       query: value?.query ?? '',
       min: value?.min ?? null,
       max: value?.max ?? null,
+      join: value?.join ?? 'and',
+      conditions: value?.conditions ?? [],
     }
   }
 
@@ -124,13 +130,54 @@ export function useDataGridFilters<TData extends object>(
   ) {
     const currentValue = getColumnFilterValue(column.id)
     const nextValue = { ...currentValue, ...patch }
-    const hasValues = nextValue.values.length > 0
-    const hasQuery = Boolean(nextValue.query?.trim())
-    const hasMin = nextValue.min != null && (typeof nextValue.min === 'string' || !Number.isNaN(nextValue.min))
-    const hasMax = nextValue.max != null && (typeof nextValue.max === 'string' || !Number.isNaN(nextValue.max))
-    column.setFilterValue(
-      hasValues || hasQuery || hasMin || hasMax ? nextValue : undefined
-    )
+    // Se conserva mientras haya condiciones extra, aunque esten vacias, para no perderlas en el panel.
+    const keep = isFilterValueActive(nextValue) || Boolean(nextValue.conditions?.length)
+    column.setFilterValue(keep ? nextValue : undefined)
+  }
+
+  // --- Conditions (index 0 = condicion de primer nivel, 1.. = `conditions`) ---
+
+  function getFilterCondition(columnId: string, index: number): DataGridFilterCondition {
+    const value = getColumnFilterValue(columnId)
+    if (index === 0) return { operator: value.operator, query: value.query, min: value.min, max: value.max }
+    return value.conditions?.[index - 1] ?? {}
+  }
+
+  function patchFilterCondition(column: Column<TData, unknown>, index: number, patch: DataGridFilterCondition) {
+    if (index === 0) {
+      setColumnFilterValue(column, patch)
+      return
+    }
+    const conditions = (getColumnFilterValue(column.id).conditions ?? []).slice()
+    conditions[index - 1] = { ...conditions[index - 1], ...patch }
+    setColumnFilterValue(column, { conditions })
+  }
+
+  function addFilterCondition(column: Column<TData, unknown>) {
+    const conditions = getColumnFilterValue(column.id).conditions ?? []
+    setColumnFilterValue(column, {
+      conditions: [...conditions, { operator: getDefaultFilterOperator(column.id), query: '' }],
+    })
+  }
+
+  function removeFilterCondition(column: Column<TData, unknown>, index: number) {
+    const value = getColumnFilterValue(column.id)
+    const [first, ...rest] = [getFilterCondition(column.id, 0), ...(value.conditions ?? [])]
+      .filter((_, conditionIndex) => conditionIndex !== index)
+    if (index === 0 && first?.operator) {
+      selectedOperators.value = { ...selectedOperators.value, [column.id]: first.operator }
+    }
+    setColumnFilterValue(column, {
+      operator: first?.operator,
+      query: first?.query ?? '',
+      min: first?.min ?? null,
+      max: first?.max ?? null,
+      conditions: rest,
+    })
+  }
+
+  function setFilterJoin(column: Column<TData, unknown>, join: DataGridFilterJoin) {
+    setColumnFilterValue(column, { join })
   }
 
   function clearColumnFilter(column: Column<TData, unknown>) {
@@ -190,41 +237,45 @@ export function useDataGridFilters<TData extends object>(
   function setNumericBoundary(
     column: Column<TData, unknown>,
     field: 'min' | 'max',
-    rawValue: string | number | undefined
+    rawValue: string | number | undefined,
+    index = 0
   ) {
-    const value = rawValue === '' ? null : Number(rawValue)
-    setColumnFilterValue(column, { [field]: value })
+    const value = rawValue === '' || rawValue == null ? null : Number(rawValue)
+    patchFilterCondition(column, index, { [field]: value })
   }
 
   function setDateBoundary(
     column: Column<TData, unknown>,
     field: 'min' | 'max',
-    rawValue: string | undefined
+    rawValue: string | undefined,
+    index = 0
   ) {
     const value = !rawValue || rawValue === '' ? null : rawValue
-    setColumnFilterValue(column, { [field]: value })
+    patchFilterCondition(column, index, { [field]: value })
   }
 
   // --- Operator / query ---
 
   function setFilterOperator(
     column: Column<TData, unknown>,
-    operator: DataGridFilterOperator
+    operator: DataGridFilterOperator,
+    index = 0
   ) {
-    selectedOperators.value = { ...selectedOperators.value, [column.id]: operator }
-    const patch: Partial<DataGridFilterValue> = { operator }
+    if (index === 0) selectedOperators.value = { ...selectedOperators.value, [column.id]: operator }
+    const patch: DataGridFilterCondition = { operator }
     if (operator !== 'between') {
       patch.min = null
       patch.max = null
     }
-    setColumnFilterValue(column, patch)
+    patchFilterCondition(column, index, patch)
   }
 
   function setFilterQuery(
     column: Column<TData, unknown>,
-    query: string | undefined
+    query: string | undefined,
+    index = 0
   ) {
-    setColumnFilterValue(column, { query: query ?? '' })
+    patchFilterCondition(column, index, { query: query ?? '' })
   }
 
   function getFilterOperators(columnId: string) {
@@ -278,7 +329,7 @@ export function useDataGridFilters<TData extends object>(
   }
 
   function hasColumnFilter(columnId: string) {
-    return options.columnFilters.value.some((f) => f.id === columnId)
+    return options.columnFilters.value.some((f) => f.id === columnId && isFilterValueActive(f.value as DataGridFilterValue))
   }
 
   // --- Filter menu ---
@@ -375,6 +426,10 @@ export function useDataGridFilters<TData extends object>(
     setDateBoundary,
     setFilterOperator,
     setFilterQuery,
+    getFilterCondition,
+    addFilterCondition,
+    removeFilterCondition,
+    setFilterJoin,
     getFilterOperators,
     shouldShowOperatorFilter,
     getFilterQueryPlaceholder,

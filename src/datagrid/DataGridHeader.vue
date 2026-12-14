@@ -4,7 +4,7 @@ import type { CSSProperties } from 'vue'
 import type { Column, Table } from '@tanstack/vue-table'
 import DataGridFilterPanel from './DataGridFilterPanel.vue'
 import type { DataGridDensity, DataGridFilterOperator, DataGridI18n } from './types'
-import type { DataGridFacetOption, DataGridFilterValue } from './filters'
+import type { DataGridFacetOption, DataGridFilterJoin, DataGridFilterValue } from './filters'
 
 defineProps<{
   columnLabels: Record<string, string>
@@ -30,10 +30,13 @@ defineProps<{
   hasColumnFilter: (columnId: string) => boolean
   isNumericFilterColumn: (columnId: string) => boolean
   isDateFilterColumn: (columnId: string) => boolean
-  setDateBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | undefined) => void
-  setFilterOperator: (column: Column<TData, unknown>, operator: DataGridFilterOperator) => void
-  setFilterQuery: (column: Column<TData, unknown>, query: string | undefined) => void
-  setNumericBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | number | undefined) => void
+  setDateBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | undefined, index?: number) => void
+  setFilterOperator: (column: Column<TData, unknown>, operator: DataGridFilterOperator, index?: number) => void
+  setFilterQuery: (column: Column<TData, unknown>, query: string | undefined, index?: number) => void
+  setNumericBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | number | undefined, index?: number) => void
+  addFilterCondition: (column: Column<TData, unknown>) => void
+  removeFilterCondition: (column: Column<TData, unknown>, index: number) => void
+  setFilterJoin: (column: Column<TData, unknown>, join: DataGridFilterJoin) => void
   shouldShowFacetValues: (columnId: string) => boolean
   shouldShowOperatorFilter: (columnId: string) => boolean
   toggleAllFacetValues: (column: Column<TData, unknown>) => void
@@ -178,6 +181,9 @@ const emit = defineEmits<{
               :set-filter-operator="setFilterOperator"
               :set-filter-query="setFilterQuery"
               :set-numeric-boundary="setNumericBoundary"
+              :add-filter-condition="addFilterCondition"
+              :remove-filter-condition="removeFilterCondition"
+              :set-filter-join="setFilterJoin"
               :should-show-facet-values="shouldShowFacetValues"
               :should-show-operator-filter="shouldShowOperatorFilter"
               :toggle-all-facet-values="toggleAllFacetValues"

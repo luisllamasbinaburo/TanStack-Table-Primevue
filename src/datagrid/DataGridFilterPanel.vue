@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="TData extends object">
-import { inject, ref, onMounted } from 'vue'
+import { computed, inject, ref, onMounted } from 'vue'
 import type { ComputedRef, CSSProperties } from 'vue'
 import type { Column } from '@tanstack/vue-table'
 import Button from 'primevue/button'
@@ -8,7 +8,7 @@ import InputIcon from 'primevue/inputicon'
 import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import type { DataGridDensity, DataGridFilterOperator, DataGridI18n } from './types'
-import type { DataGridFacetOption, DataGridFilterValue } from './filters'
+import type { DataGridFacetOption, DataGridFilterCondition, DataGridFilterJoin, DataGridFilterValue } from './filters'
 
 const props = defineProps<{
   column: Column<TData, unknown>
@@ -26,10 +26,13 @@ const props = defineProps<{
   getFilterQueryPlaceholder: (columnId: string) => string
   isNumericFilterColumn: (columnId: string) => boolean
   isDateFilterColumn: (columnId: string) => boolean
-  setDateBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | undefined) => void
-  setFilterOperator: (column: Column<TData, unknown>, operator: DataGridFilterOperator) => void
-  setFilterQuery: (column: Column<TData, unknown>, query: string | undefined) => void
-  setNumericBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | number | undefined) => void
+  setDateBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | undefined, index?: number) => void
+  setFilterOperator: (column: Column<TData, unknown>, operator: DataGridFilterOperator, index?: number) => void
+  setFilterQuery: (column: Column<TData, unknown>, query: string | undefined, index?: number) => void
+  setNumericBoundary: (column: Column<TData, unknown>, field: 'min' | 'max', rawValue: string | number | undefined, index?: number) => void
+  addFilterCondition: (column: Column<TData, unknown>) => void
+  removeFilterCondition: (column: Column<TData, unknown>, index: number) => void
+  setFilterJoin: (column: Column<TData, unknown>, join: DataGridFilterJoin) => void
   shouldShowFacetValues: (columnId: string) => boolean
   shouldShowOperatorFilter: (columnId: string) => boolean
   toggleAllFacetValues: (column: Column<TData, unknown>) => void
@@ -43,6 +46,19 @@ const emit = defineEmits<{
 
 const i18n = inject<ComputedRef<DataGridI18n>>('dg-i18n')!
 const panelRef = ref<HTMLElement | null>(null)
+
+/** Condiciones del filtro en orden: la principal y las anadidas. */
+const conditions = computed<DataGridFilterCondition[]>(() => {
+  const { operator, query, min, max, conditions: extra = [] } = props.filterValue
+  return [{ operator, query, min, max }, ...extra]
+})
+const isDate = computed(() => props.isDateFilterColumn(props.column.id))
+const isNumeric = computed(() => props.isNumericFilterColumn(props.column.id))
+const join = computed<DataGridFilterJoin>(() => props.filterValue.join ?? 'and')
+
+function getOperator(condition: DataGridFilterCondition): DataGridFilterOperator {
+  return condition.operator ?? (isNumeric.value || isDate.value ? 'equals' : 'contains')
+}
 
 function getFocusableElements() {
   if (!panelRef.value) return []
@@ -104,81 +120,97 @@ function updateOptionSearch(value: string | undefined) {
   >
     <div class="filter-sections">
       <div v-if="shouldShowOperatorFilter(column.id)" class="operator-filter-section">
-        <div class="operator-filter">
-          <Select
-            :model-value="filterValue.operator ?? (isNumericFilterColumn(column.id) || isDateFilterColumn(column.id) ? 'equals' : 'contains')"
-            :options="getFilterOperators(column.id)"
-            option-label="label"
-            option-value="value"
-            class="operator-select"
-            :overlay-class="`data-grid-select-overlay data-grid-${density}`"
-            @update:model-value="setFilterOperator(column, $event as DataGridFilterOperator)"
-          />
-          <template v-if="isDateFilterColumn(column.id)">
-            <input
-              v-if="(filterValue.operator ?? 'equals') !== 'between'"
-              type="date"
-              class="date-input"
-              :value="filterValue.query ?? ''"
-              :placeholder="getFilterQueryPlaceholder(column.id)"
-              @input="setFilterQuery(column, ($event.target as HTMLInputElement).value)"
+        <template v-for="(condition, index) in conditions" :key="index">
+          <div v-if="index > 0" class="filter-join" role="radiogroup" :aria-label="`${i18n.filterAnd} / ${i18n.filterOr}`">
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="join === 'and'"
+              :class="{ active: join === 'and' }"
+              @click="setFilterJoin(column, 'and')"
             >
-          </template>
-          <template v-else>
-            <InputText
-              v-if="!isNumericFilterColumn(column.id) || (filterValue.operator ?? 'equals') !== 'between'"
-              :model-value="filterValue.query ?? ''"
-              :placeholder="getFilterQueryPlaceholder(column.id)"
-              @update:model-value="setFilterQuery(column, $event)"
-            />
-          </template>
-        </div>
+              {{ i18n.filterAnd }}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="join === 'or'"
+              :class="{ active: join === 'or' }"
+              @click="setFilterJoin(column, 'or')"
+            >
+              {{ i18n.filterOr }}
+            </button>
+          </div>
 
-        <div
-          v-if="isDateFilterColumn(column.id) && (filterValue.operator ?? 'equals') === 'between'"
-          class="number-filter"
-        >
-          <label>
-            <span>{{ i18n.filterMin }}</span>
-            <input
-              type="date"
-              class="date-input"
-              :value="String(filterValue.min ?? '')"
-              @input="setDateBoundary(column, 'min', ($event.target as HTMLInputElement).value)"
-            >
-          </label>
-          <label>
-            <span>{{ i18n.filterMax }}</span>
-            <input
-              type="date"
-              class="date-input"
-              :value="String(filterValue.max ?? '')"
-              @input="setDateBoundary(column, 'max', ($event.target as HTMLInputElement).value)"
-            >
-          </label>
-        </div>
+          <div class="operator-filter" :class="{ removable: conditions.length > 1 }">
+            <Select
+              :model-value="getOperator(condition)"
+              :options="getFilterOperators(column.id)"
+              option-label="label"
+              option-value="value"
+              class="operator-select"
+              :overlay-class="`data-grid-select-overlay data-grid-${density}`"
+              @update:model-value="setFilterOperator(column, $event as DataGridFilterOperator, index)"
+            />
+            <template v-if="getOperator(condition) !== 'between'">
+              <input
+                v-if="isDate"
+                type="date"
+                class="date-input"
+                :value="condition.query ?? ''"
+                :placeholder="getFilterQueryPlaceholder(column.id)"
+                @input="setFilterQuery(column, ($event.target as HTMLInputElement).value, index)"
+              >
+              <InputText
+                v-else
+                :model-value="condition.query ?? ''"
+                :placeholder="getFilterQueryPlaceholder(column.id)"
+                @update:model-value="setFilterQuery(column, $event, index)"
+              />
+            </template>
+            <span v-else />
+            <Button
+              v-if="conditions.length > 1"
+              class="remove-condition"
+              icon="pi pi-times"
+              severity="secondary"
+              text
+              size="small"
+              :aria-label="i18n.filterRemoveCondition"
+              :title="i18n.filterRemoveCondition"
+              @click="removeFilterCondition(column, index)"
+            />
+          </div>
 
-        <div
-          v-if="isNumericFilterColumn(column.id) && !isDateFilterColumn(column.id) && (filterValue.operator ?? 'equals') === 'between'"
-          class="number-filter"
-        >
-          <label>
-            <span>{{ i18n.filterMin }}</span>
-            <InputText
-              :model-value="String(filterValue.min ?? '')"
-              inputmode="decimal"
-              @update:model-value="setNumericBoundary(column, 'min', $event)"
-            />
-          </label>
-          <label>
-            <span>{{ i18n.filterMax }}</span>
-            <InputText
-              :model-value="String(filterValue.max ?? '')"
-              inputmode="decimal"
-              @update:model-value="setNumericBoundary(column, 'max', $event)"
-            />
-          </label>
-        </div>
+          <div v-if="getOperator(condition) === 'between' && (isDate || isNumeric)" class="number-filter">
+            <label v-for="field in (['min', 'max'] as const)" :key="field">
+              <span>{{ field === 'min' ? i18n.filterMin : i18n.filterMax }}</span>
+              <input
+                v-if="isDate"
+                type="date"
+                class="date-input"
+                :value="String(condition[field] ?? '')"
+                @input="setDateBoundary(column, field, ($event.target as HTMLInputElement).value, index)"
+              >
+              <InputText
+                v-else
+                :model-value="String(condition[field] ?? '')"
+                inputmode="decimal"
+                @update:model-value="setNumericBoundary(column, field, $event, index)"
+              />
+            </label>
+          </div>
+        </template>
+
+        <Button
+          class="add-condition"
+          icon="pi pi-plus"
+          :label="i18n.filterAddCondition"
+          severity="secondary"
+          text
+          size="small"
+          @click="addFilterCondition(column)"
+        />
       </div>
 
       <div v-if="shouldShowFacetValues(column.id)" class="facet-filter-section">
@@ -336,6 +368,49 @@ function updateOptionSearch(value: string | undefined) {
   display: grid;
   grid-template-columns: minmax(116px, 0.85fr) minmax(120px, 1fr);
   gap: 8px;
+}
+
+.operator-filter.removable {
+  grid-template-columns: minmax(108px, 0.85fr) minmax(110px, 1fr) var(--data-grid-control-height);
+}
+
+.operator-filter .remove-condition {
+  width: var(--data-grid-control-height);
+  padding: 0;
+}
+
+.filter-join {
+  display: inline-flex;
+  justify-self: center;
+  border: 1px solid var(--dg-border-strong);
+  border-radius: var(--dg-radius-pill);
+  overflow: hidden;
+}
+
+.filter-join button {
+  min-width: 34px;
+  height: 22px;
+  border: 0;
+  background: var(--dg-surface);
+  color: var(--dg-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 0 10px;
+}
+
+.filter-join button + button {
+  border-left: 1px solid var(--dg-border-strong);
+}
+
+.filter-join button.active {
+  background: var(--dg-accent-bg);
+  color: var(--dg-accent);
+}
+
+.add-condition {
+  justify-self: start;
 }
 
 .operator-filter :deep(.p-select),

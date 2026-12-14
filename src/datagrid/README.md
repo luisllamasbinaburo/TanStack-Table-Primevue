@@ -132,6 +132,7 @@ Cada columna soporta formato, filtros tipo Excel, agrupacion, resizing, edicion 
 
 - `filter: 'text' | 'set' | 'number' | 'currency' | 'date' | false`: filtros comodos por columna.
 - `filter: { type, operators, enableValues, optionLimit, placeholder }`: configuracion avanzada del filtro.
+- En el panel de filtro se pueden anadir varias condiciones por columna ("Anadir condicion") y combinarlas con Y / O; por ejemplo, *empieza por* `mon` Y *contiene* `arm`. Los valores marcados en la lista se aplican ademas en Y. El valor del filtro guarda la primera condicion en `operator`/`query`/`min`/`max` y las demas en `conditions`, con `join: 'and' | 'or'`.
 - `format`, `clipboardFormat`, `parseEditValue`, `aggregateFormat`: puntos de extension por columna.
 - `editable`, `readonly`, `validateEditValue`: control fino de edicion por columna/celda.
 

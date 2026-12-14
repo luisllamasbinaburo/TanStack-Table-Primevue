@@ -153,6 +153,10 @@ const defaultI18n: DataGridI18n = {
   filterLessThanOrEqual: 'Menor o igual',
   filterValuePlaceholder: 'Valor',
   filterTextPlaceholder: 'Texto',
+  filterAddCondition: 'Añadir condición',
+  filterRemoveCondition: 'Quitar condición',
+  filterAnd: 'Y',
+  filterOr: 'O',
 }
 
 const mergedI18n = computed(() => ({ ...defaultI18n, ...props.i18n }))
@@ -657,6 +661,9 @@ const {
   setDateBoundary,
   setFilterOperator,
   setFilterQuery,
+  addFilterCondition,
+  removeFilterCondition,
+  setFilterJoin,
   getFilterOperators,
   shouldShowOperatorFilter,
   getFilterQueryPlaceholder,
@@ -1506,6 +1513,9 @@ onBeforeUnmount(() => {
           :set-filter-operator="setFilterOperator"
           :set-filter-query="setFilterQuery"
           :set-numeric-boundary="setNumericBoundary"
+          :add-filter-condition="addFilterCondition"
+          :remove-filter-condition="removeFilterCondition"
+          :set-filter-join="setFilterJoin"
           :should-show-facet-values="shouldShowFacetValues"
           :should-show-operator-filter="shouldShowOperatorFilter"
           :toggle-all-facet-values="toggleAllFacetValues"
