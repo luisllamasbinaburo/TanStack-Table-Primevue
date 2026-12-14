@@ -122,36 +122,6 @@ function updateOptionSearch(value: string | undefined) {
       <div v-if="shouldShowOperatorFilter(column.id)" class="operator-filter-section">
         <template v-for="(condition, index) in conditions" :key="index">
           <div class="operator-filter" :class="{ removable: conditions.length > 1 }">
-            <!-- Y / O en la misma fila; en la primera condicion un hueco invisible mantiene las columnas alineadas. -->
-            <div
-              v-if="conditions.length > 1"
-              class="filter-join"
-              :class="{ placeholder: index === 0 }"
-              role="radiogroup"
-              :aria-hidden="index === 0 ? 'true' : undefined"
-              :aria-label="`${i18n.filterAnd} / ${i18n.filterOr}`"
-            >
-            <button
-              type="button"
-              role="radio"
-              :tabindex="index === 0 ? -1 : undefined"
-              :aria-checked="join === 'and'"
-              :class="{ active: join === 'and' }"
-              @click="setFilterJoin(column, 'and')"
-            >
-              {{ i18n.filterAnd }}
-            </button>
-            <button
-              type="button"
-              role="radio"
-              :tabindex="index === 0 ? -1 : undefined"
-              :aria-checked="join === 'or'"
-              :class="{ active: join === 'or' }"
-              @click="setFilterJoin(column, 'or')"
-            >
-              {{ i18n.filterOr }}
-            </button>
-          </div>
             <Select
               :model-value="getOperator(condition)"
               :options="getFilterOperators(column.id)"
@@ -211,15 +181,43 @@ function updateOptionSearch(value: string | undefined) {
           </div>
         </template>
 
-        <Button
-          class="add-condition"
-          icon="pi pi-plus"
-          :label="i18n.filterAddCondition"
-          severity="secondary"
-          text
-          size="small"
-          @click="addFilterCondition(column)"
-        />
+        <div class="condition-actions">
+          <Button
+            class="add-condition"
+            icon="pi pi-plus"
+            :label="i18n.filterAddCondition"
+            severity="secondary"
+            text
+            size="small"
+            @click="addFilterCondition(column)"
+          />
+          <!-- Una sola forma de combinar las condiciones de la columna: todas con Y o todas con O. -->
+          <div
+            v-if="conditions.length > 1"
+            class="filter-join"
+            role="radiogroup"
+            :aria-label="`${i18n.filterAnd} / ${i18n.filterOr}`"
+          >
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="join === 'and'"
+              :class="{ active: join === 'and' }"
+              @click="setFilterJoin(column, 'and')"
+            >
+              {{ i18n.filterAnd }}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              :aria-checked="join === 'or'"
+              :class="{ active: join === 'or' }"
+              @click="setFilterJoin(column, 'or')"
+            >
+              {{ i18n.filterOr }}
+            </button>
+          </div>
+        </div>
       </div>
 
       <div v-if="shouldShowFacetValues(column.id)" class="facet-filter-section">
@@ -380,8 +378,7 @@ function updateOptionSearch(value: string | undefined) {
 }
 
 .operator-filter.removable {
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) var(--data-grid-control-height);
-  gap: 6px;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr) var(--data-grid-control-height);
 }
 
 .operator-filter .remove-condition {
@@ -389,21 +386,23 @@ function updateOptionSearch(value: string | undefined) {
   padding: 0;
 }
 
+.condition-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .filter-join {
   display: inline-flex;
-  align-self: center;
   border: 1px solid var(--dg-border-strong);
   border-radius: var(--dg-radius-md);
   overflow: hidden;
 }
 
-.filter-join.placeholder {
-  visibility: hidden;
-}
-
 .filter-join button {
-  min-width: 24px;
-  height: var(--data-grid-control-height);
+  min-width: 28px;
+  height: 24px;
   border: 0;
   background: var(--dg-surface);
   color: var(--dg-text-muted);
@@ -423,9 +422,6 @@ function updateOptionSearch(value: string | undefined) {
   color: var(--dg-accent);
 }
 
-.add-condition {
-  justify-self: start;
-}
 
 .operator-filter :deep(.p-select),
 .operator-filter :deep(.p-inputtext),
