@@ -1,5 +1,42 @@
+import { decodeCellKey } from '../utils/cellKey'
 import type { Ref } from 'vue'
 import type { Row } from '@tanstack/vue-table'
+
+// Excel uses TSV with doubled quotes and quoted fields for tabs and line breaks.
+export function parseClipboardText(text: string): string[][] | null {
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  let closed = false
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (quoted) {
+      if (char !== '"') field += char
+      else if (text[i + 1] === '"') {
+        field += '"'
+        i++
+      } else {
+        quoted = false
+        closed = true
+      }
+    } else if (char === '\t' || char === '\r' || char === '\n') {
+      row.push(field)
+      field = ''
+      closed = false
+      if (char !== '\t') {
+        rows.push(row)
+        row = []
+        if (char === '\r' && text[i + 1] === '\n') i++
+      }
+    } else if (closed) return null
+    else if (!field && char === '"') quoted = true
+    else field += char
+  }
+  if (quoted) return null
+  if (row.length || field || closed) rows.push([...row, field])
+  return rows
+}
 
 export function useDataGridClipboard<TData extends object>(
   selectedCells: Ref<Set<string>>,
@@ -26,21 +63,21 @@ export function useDataGridClipboard<TData extends object>(
     const rowIds = visibleRowIds.value
     const columnIds = visibleDataColumnIds.value
     const selected = selectedCells.value
-    const selectedKeys = Array.from(selected)
-    const rowById = new Map(visibleRows.value.map((row) => [row.id, row]))
-    
-    const selectedRowIndexes = rowIds
-      .map((rowId, index) => selectedKeys.some((key) => key.startsWith(`${rowId}::`)) ? index : -1)
-      .filter((index) => index >= 0)
-      
-    const selectedColumnIndexes = columnIds
-      .map((columnId, index) => selectedKeys.some((key) => key.endsWith(`::${columnId}`)) ? index : -1)
-      .filter((index) => index >= 0)
+    const selectedRowIds = new Set<string>()
+    const selectedColumnIdsSet = new Set<string>()
+    for (const key of selected) {
+      const { rowId, columnId } = decodeCellKey(key)
+      selectedRowIds.add(rowId)
+      selectedColumnIdsSet.add(columnId)
+    }
+    const rowById = new Map(visibleRows.value.map(row => [row.id, row]))
+    const selectedRowIndexes = rowIds.flatMap((id, i) => selectedRowIds.has(id) ? [i] : [])
+    const selectedColumnIndexes = columnIds.flatMap((id, i) => selectedColumnIdsSet.has(id) ? [i] : [])
 
     if (!selectedRowIndexes.length || !selectedColumnIndexes.length) return ''
 
-    const fromRow = Math.min(...selectedRowIndexes)
-    const toRow = Math.max(...selectedRowIndexes)
+    const fromRow = selectedRowIndexes[0]
+    const toRow = selectedRowIndexes[selectedRowIndexes.length - 1]
     const fromColumn = Math.min(...selectedColumnIndexes)
     const toColumn = Math.max(...selectedColumnIndexes)
 

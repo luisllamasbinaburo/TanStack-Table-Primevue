@@ -36,7 +36,7 @@ import { useVirtualRows } from './composables/useVirtualRows'
 import { useDataGridFormatters } from './composables/useDataGridFormatters'
 import { useDataGridSelection } from './composables/useDataGridSelection'
 import { useDataGridEditing } from './composables/useDataGridEditing'
-import { useDataGridClipboard } from './composables/useDataGridClipboard'
+import { parseClipboardText, useDataGridClipboard } from './composables/useDataGridClipboard'
 import { useDataGridColumns } from './composables/useDataGridColumns'
 import { useDataGridFilters } from './composables/useDataGridFilters'
 import { useDataGridKeyboard } from './composables/useDataGridKeyboard'
@@ -74,6 +74,16 @@ const props = withDefaults(defineProps<DataGridProps<TData>>(), {
 })
 
 const defaultI18n: DataGridI18n = {
+  invalidOption: 'Valor no permitido',
+  invalidNumber: 'Número inválido',
+  invalidDate: 'Fecha YYYY-MM-DD',
+  missingRow: 'Fila no encontrada',
+  missingColumn: 'Columna no encontrada',
+  invalidValue: 'Valor inválido',
+  saveFailed: 'No se pudieron guardar los cambios',
+  editConflict: 'Los datos han cambiado. Revisa los cambios pendientes antes de guardar.',
+  invalidPaste: 'El bloque pegado no cabe en la tabla o tiene un formato incorrecto.',
+
   loadingText: 'Cargando datos...',
   emptyText: 'No hay resultados con los filtros actuales.',
   exportToExcel: 'Exportar a Excel',
@@ -350,7 +360,6 @@ const headerPinSubmenuOpenLeft = computed(() => headerContextMenuLeft.value + 25
 
 // ── Local data ─────────────────────────────────────────────────────────────────
 const localData = shallowRef<TData[]>(cloneRows(props.data))
-const sourceData = computed(() => props.data)
 const isHydratingData = ref(true)
 const rowSelection = ref<RowSelectionState>({})
 
@@ -404,7 +413,7 @@ const {
   hasPendingEdits,
   isSavingEdits,
   saveError,
-  setPendingEdit,
+  replacePendingEdits,
   clearPendingEdits,
   removePendingEdit,
   hasPendingEdit,
@@ -619,7 +628,6 @@ const visibleRowNumberById: ComputedRef<Map<string, number>> = computed(() => {
   return new Map(visibleDataRows.value.map((row, index) => [row.id, offset + index + 1]))
 })
 const localRowIdIndex = computed(() => createRowIdIndex(localData.value, props.rowKey))
-const sourceRowIdIndex: ComputedRef<Map<string, number>> = computed(() => createRowIdIndex(props.data, props.rowKey))
 
 // ── Virtual rows ───────────────────────────────────────────────────────────────
 const {
@@ -773,6 +781,7 @@ let revertCellEditFn: (rowId: string, columnId: string) => void = () => {}
 const {
   focusGrid,
   handleKeyDown,
+  isGridKeyboardNavigationTarget,
   moveFromCell,
 } = useDataGridKeyboard<TData>({
   gridRoot,
@@ -815,8 +824,10 @@ const {
   revertPendingChanges,
   revertCellEdit,
   isEmittedData,
+  reconcilePendingEdits,
+  pasteCells,
 } = useDataGridEditing<TData>({
-  sourceData,
+  i18n: mergedI18n,
   localData,
   editableColumnIds,
   grouping,
@@ -826,17 +837,15 @@ const {
   hasPendingEdits,
   isSavingEdits,
   saveError,
-  setPendingEdit,
+  replacePendingEdits,
   clearPendingEdits,
   removePendingEdit,
-  hasPendingEdit,
   getColumnConfig,
   getColumnRawValue,
   setColumnRawValue,
   isReadonlyCell,
   resolveAccessFlag,
   editorOptionSets,
-  sourceRowIdIndex,
   findLocalDataIndex,
   cellKey,
   cloneRows,
@@ -851,6 +860,32 @@ const {
   focusCell,
   editorInput,
 })
+
+function handlePaste(event: ClipboardEvent) {
+  if (selectionMode.value !== 'cell' || isDataLoading.value || editingCell.value
+    || !isGridKeyboardNavigationTarget(event.target as HTMLElement | null)) return
+  const start = anchorCell.value ?? focusCell.value
+  const text = event.clipboardData?.getData('text/plain')
+  if (!start || !text || !isCellSelected(start.rowId, start.columnId)) return
+  const top = visibleRowIdIndex.value.get(start.rowId)
+  const left = visibleDataColumnIds.value.indexOf(start.columnId)
+  if (top == null || left < 0) return
+  event.preventDefault()
+  const block = parseClipboardText(text)
+  if (!block || top + block.length > visibleDataRows.value.length
+    || block.some(fields => left + fields.length > visibleDataColumnIds.value.length)) {
+    saveError.value = mergedI18n.value.invalidPaste
+    return
+  }
+  const inputs = block.flatMap((fields, r) => {
+    const row = visibleDataRows.value[top + r]
+    return fields.flatMap((value, c) => {
+      const columnId = visibleDataColumnIds.value[left + c]
+      return canEditCell(row, columnId) ? [{ rowId: row.id, columnId, value }] : []
+    })
+  })
+  void pasteCells(inputs)
+}
 
 // Wire up deferred reference
 startCellEditFn = startCellEdit
@@ -884,7 +919,8 @@ function isReadonlyCell(row: Row<TData>, columnId: string) {
 }
 
 function getRenderedCellValue(row: Row<TData>, columnId: string) {
-  return pendingEdits.value.get(cellKey(row.id, columnId))?.value ?? row.getValue(columnId)
+  const change = pendingEdits.value.get(cellKey(row.id, columnId))
+  return change ? change.value : row.getValue(columnId)
 }
 
 function setEditorInput(element: HTMLInputElement | null) {
@@ -1403,7 +1439,7 @@ watch(
     if (isEmittedData(nextData)) return
     isHydratingData.value = true
     localData.value = cloneRows(nextData)
-    clearPendingEdits()
+    reconcilePendingEdits()
     clearSelection()
     nextTick(() => {
       rowVirtualizer.value.scrollToIndex(0)
@@ -1437,6 +1473,7 @@ onBeforeUnmount(() => {
     :aria-label="ariaLabel"
     :aria-busy="isDataLoading || undefined"
     @copy="handleCopy"
+    @paste="handlePaste"
     @keydown="handleKeyDown"
   >
     <DataGridToolbar

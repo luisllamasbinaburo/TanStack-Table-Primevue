@@ -25,7 +25,7 @@ export function useDataGridExport<TData extends object>(options: UseDataGridExpo
   function getExportRows() {
     if (options.selectedRows.value.size) {
       return options.table
-        .getFilteredRowModel()
+        .getSortedRowModel()
         .flatRows
         .filter((row) => !row.getIsGrouped() && options.selectedRows.value.has(row.id))
     }
@@ -38,7 +38,7 @@ export function useDataGridExport<TData extends object>(options: UseDataGridExpo
     }
 
     return options.table
-      .getFilteredRowModel()
+      .getSortedRowModel()
       .flatRows
       .filter((row) => !row.getIsGrouped())
   }
@@ -116,6 +116,7 @@ export function useDataGridExport<TData extends object>(options: UseDataGridExpo
   }
 
   return {
+    getExportRows,
     exportExcel
   }
 }

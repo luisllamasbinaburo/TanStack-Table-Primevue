@@ -149,6 +149,15 @@ export type DataGridRowStyle<TData extends object = Record<string, unknown>> =
   | ((row: TData) => Record<string, string | number> | undefined)
 
 export interface DataGridI18n {
+  invalidOption: string
+  invalidNumber: string
+  invalidDate: string
+  missingRow: string
+  missingColumn: string
+  invalidValue: string
+  saveFailed: string
+  editConflict: string
+  invalidPaste: string
   loadingText: string
   emptyText: string
   exportToExcel: string

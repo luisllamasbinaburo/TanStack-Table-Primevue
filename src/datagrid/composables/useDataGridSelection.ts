@@ -1,3 +1,4 @@
+import { cellKey, decodeCellKey } from '../utils/cellKey'
 import { ref, type Ref, watch } from 'vue'
 import type { DataGridCellPosition, DataGridSelectionChange } from '../types'
 import type { Row, RowSelectionState } from '@tanstack/vue-table'
@@ -27,10 +28,6 @@ export function useDataGridSelection<TData extends object>(
   const focusCell = ref<DataGridCellPosition | null>(null)
   const anchorRowId = ref<string | null>(null)
   const dragSelection = ref<DragSelection | null>(null)
-
-  function cellKey(rowId: string, columnId: string) {
-    return `${rowId}::${columnId}`
-  }
 
   function isCellSelected(rowId: string, columnId: string) {
     return selectedCells.value.has(cellKey(rowId, columnId))
@@ -74,32 +71,33 @@ export function useDataGridSelection<TData extends object>(
     syncTanStackRowSelection(selectedRows.value)
   }
 
-  function getSelectedCellPositions() {
-    return Array.from(selectedCells.value).map((key) => {
-      const [rowId, columnId] = key.split('::')
-      return { rowId, columnId }
-    })
+  function matches(selection: DataGridSelectionChange) {
+    return selectedRows.value.size === selection.rowIds.length
+      && selectedCells.value.size === selection.cells.length
+      && selection.rowIds.every(id => selectedRows.value.has(id))
+      && selection.cells.every(({ rowId, columnId }) => isCellSelected(rowId, columnId))
   }
 
+  watch(
+    propsSelection,
+    (selection) => {
+      if (!selection || matches(selection)) return
+      selectedRows.value = new Set(selection.rowIds)
+      selectedCells.value = new Set(selection.cells.map(cell => cellKey(cell.rowId, cell.columnId)))
+      syncTanStackRowSelection(selectedRows.value)
+    },
+    { deep: true, immediate: true }
+  )
+
   watch([selectedCells, selectedRows], () => {
+    if (propsSelection.value && matches(propsSelection.value)) return
     const selection = {
       rowIds: Array.from(selectedRows.value),
-      cells: getSelectedCellPositions(),
+      cells: Array.from(selectedCells.value, decodeCellKey),
     }
     emit('update:selection', selection)
     emit('selection-change', selection)
   })
-
-  watch(
-    () => propsSelection.value,
-    (selection) => {
-      if (!selection) return
-      selectedRows.value = new Set(selection.rowIds)
-      selectedCells.value = new Set(selection.cells.map((cell) => cellKey(cell.rowId, cell.columnId)))
-      syncTanStackRowSelection(selectedRows.value)
-    },
-    { deep: true }
-  )
 
   function getRowRange(startRowId: string, endRowId: string) {
     const ids = visibleRowIds.value

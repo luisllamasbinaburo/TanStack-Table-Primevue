@@ -19,6 +19,7 @@ export type {
   DataGridSelectionMode,
   DataGridPendingEdit,
   DataGridProps,
+  DataGridI18n,
   DataGridReadonly,
   DataGridRowClass,
   DataGridRowId,

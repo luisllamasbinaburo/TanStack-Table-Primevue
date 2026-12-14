@@ -10,12 +10,6 @@ export function useDirtyEdits<TData extends object>() {
   const hasPendingEdits = computed(() => pendingEdits.value.size > 0)
   const pendingEditList = computed(() => Array.from(pendingEdits.value.values()))
 
-  function setPendingEdit(change: DataGridPendingEdit<TData>) {
-    const next = new Map(pendingEdits.value)
-    next.set(change.key, change)
-    pendingEdits.value = next
-  }
-
   function clearPendingEdits() {
     pendingEdits.value = new Map()
     saveError.value = ''
@@ -38,7 +32,9 @@ export function useDirtyEdits<TData extends object>() {
     hasPendingEdits,
     isSavingEdits,
     saveError,
-    setPendingEdit,
+    replacePendingEdits(edits: Map<string, DataGridPendingEdit<TData>>) {
+      pendingEdits.value = edits
+    },
     clearPendingEdits,
     removePendingEdit,
     hasPendingEdit,

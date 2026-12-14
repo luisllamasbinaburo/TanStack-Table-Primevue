@@ -7,6 +7,7 @@ import type {
   DataGridEditContext,
   DataGridPendingEdit,
   DataGridProps,
+  DataGridI18n,
 } from '../types'
 
 type DataGridEditingEmit<TData extends object> = {
@@ -17,7 +18,7 @@ type DataGridEditingEmit<TData extends object> = {
 }
 
 export interface UseDataGridEditingOptions<TData extends object> {
-  sourceData: Readonly<Ref<readonly TData[]>>
+  i18n: Readonly<Ref<DataGridI18n>>
   localData: Ref<TData[]>
   editableColumnIds: Ref<Set<string>>
   grouping: Ref<string[]>
@@ -28,10 +29,9 @@ export interface UseDataGridEditingOptions<TData extends object> {
   hasPendingEdits: Readonly<Ref<boolean>>
   isSavingEdits: Ref<boolean>
   saveError: Ref<string>
-  setPendingEdit: (edit: DataGridPendingEdit<TData>) => void
+  replacePendingEdits: (edits: Map<string, DataGridPendingEdit<TData>>) => void
   clearPendingEdits: () => void
   removePendingEdit: (key: string) => void
-  hasPendingEdit: (key: string) => boolean
 
   getColumnConfig: (columnId: string) => DataGridColumn<TData> | undefined
   getColumnRawValue: (row: TData, column: DataGridColumn<TData>) => unknown
@@ -45,7 +45,6 @@ export interface UseDataGridEditingOptions<TData extends object> {
   ) => boolean | undefined
   editorOptionSets: Ref<Record<string, string[]>>
 
-  sourceRowIdIndex: Ref<Map<string, number>>
   findLocalDataIndex: (rowId: string) => number
   cloneRows: (rows: readonly TData[]) => TData[]
 
@@ -68,12 +67,12 @@ export function useDataGridEditing<TData extends object>(
   options: UseDataGridEditingOptions<TData>
 ) {
   const {
-    sourceData, localData, editableColumnIds, grouping, editMode,
+    i18n, localData, editableColumnIds, grouping, editMode,
     pendingEdits, pendingEditList, hasPendingEdits, isSavingEdits, saveError,
-    setPendingEdit, clearPendingEdits, removePendingEdit, hasPendingEdit,
+    replacePendingEdits, clearPendingEdits, removePendingEdit,
     getColumnConfig, getColumnRawValue, setColumnRawValue, isReadonlyCell,
     resolveAccessFlag, editorOptionSets,
-    sourceRowIdIndex, findLocalDataIndex, cloneRows,
+    findLocalDataIndex, cloneRows,
     cellKey, syncTanStackRowSelection, focusGrid, moveFromCell,
     emit, props,
     selectedRows, selectedCells, anchorCell, focusCell, editorInput,
@@ -110,12 +109,13 @@ export function useDataGridEditing<TData extends object>(
   }
 
   function getRawEditValue(row: Row<TData>, columnId: string) {
-    const value = pendingEdits.value.get(cellKey(row.id, columnId))?.value ?? row.getValue(columnId)
+    const change = pendingEdits.value.get(cellKey(row.id, columnId))
+    const value = change ? change.value : row.getValue(columnId)
     return value == null ? '' : String(value)
   }
 
   function startCellEdit(row: Row<TData>, columnId: string) {
-    if (!canEditCell(row, columnId)) return
+    if (editValidationPending.value || !canEditCell(row, columnId)) return
 
     editingCell.value = { rowId: row.id, columnId }
     editDraft.value = getRawEditValue(row, columnId)
@@ -152,18 +152,19 @@ export function useDataGridEditing<TData extends object>(
 
     const columnOptions = editorOptionSets.value[columnId] ?? []
     if (column.strictOptions && columnOptions.length && !columnOptions.includes(value)) {
-      throw new Error('Valor no permitido')
+      throw new Error(i18n.value.invalidOption)
     }
 
     if (column.type === 'currency' || column.type === 'number') {
+      if (!value) return null
       const parsed = Number(value.replace(',', '.'))
-      if (!Number.isFinite(parsed)) throw new Error('Número inválido')
+      if (!Number.isFinite(parsed)) throw new Error(i18n.value.invalidNumber)
       return parsed
     }
 
     if (column.type === 'date' || column.editor === 'date') {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(new Date(value).getTime())) {
-        throw new Error('Fecha YYYY-MM-DD')
+        throw new Error(i18n.value.invalidDate)
       }
       return value
     }
@@ -186,86 +187,88 @@ export function useDataGridEditing<TData extends object>(
     if (typeof gridResult === 'string' && gridResult.trim()) throw new Error(gridResult)
   }
 
-  function getOriginalValueForEdit(rowId: string, column: DataGridColumn<TData>, fallback: unknown) {
-    const currentKey = cellKey(rowId, column.id)
-    const pending = pendingEdits.value.get(currentKey)
-    if (pending) return pending.previousValue
+  // Keep the submitted snapshot separate from edits made while awaiting the server.
+  let saving = new Map<string, DataGridPendingEdit<TData>>()
 
-    const originalIndex = sourceRowIdIndex.value.get(rowId) ?? -1
-    if (originalIndex < 0) return fallback
-
-    return getColumnRawValue(sourceData.value[originalIndex], column)
-  }
-
-  async function updateCellValue(rowId: string, columnId: string, nextValue: unknown, validate = true) {
-    const dataIndex = findLocalDataIndex(rowId)
-    if (dataIndex < 0) throw new Error('Fila no encontrada')
-
-    const column = getColumnConfig(columnId)
-    if (!column) throw new Error('Columna no encontrada')
-
-    const row = localData.value[dataIndex]
-    const previousValue = getOriginalValueForEdit(rowId, column, getColumnRawValue(row, column))
-
-    if (validate) {
-      await validateEditValue(column, row, rowId, nextValue, previousValue)
-    }
-
-    const nextRow = setColumnRawValue(row, column, nextValue)
-    const key = cellKey(rowId, columnId)
-    const pending = editMode.value === 'buffered'
-
-    if (pending) {
-      if (Object.is(nextValue, previousValue)) {
-        removePendingEdit(key)
-      } else {
-        setPendingEdit({
-          key,
-          rowId,
-          columnId,
-          value: nextValue,
-          previousValue,
-          row,
-          nextRow,
-          pending,
-        })
-      }
-    } else {
-      const nextRows = localData.value.slice()
-      nextRows[dataIndex] = nextRow
-      localData.value = nextRows
-      removePendingEdit(key)
-      emitData(cloneRows(nextRows))
-    }
-
-    const payload = {
-      rowId,
-      columnId,
-      value: nextValue,
-      previousValue,
-      row,
-      nextRow,
-      pending,
-    }
-
-    emit('cell-edit', payload)
-    return payload
-  }
-
-  function buildRowsWithPendingEdits() {
-    const rows = cloneRows(sourceData.value)
-
+  function reconcilePendingEdits() {
+    saveError.value = ''
+    const next = new Map(pendingEdits.value)
     for (const change of pendingEditList.value) {
+      const row = localData.value[findLocalDataIndex(change.rowId)]
       const column = getColumnConfig(change.columnId)
-      if (!column) continue
+      if (!row || !column) {
+        saveError.value = i18n.value.editConflict
+        continue
+      }
+      const current = getColumnRawValue(row, column)
+      if (saving.has(change.key)) continue
+      if (Object.is(current, change.value)) {
+        next.delete(change.key)
+      } else if (!Object.is(current, change.previousValue)) {
+        saveError.value = i18n.value.editConflict
+      } else {
+        next.set(change.key, { ...change, row, nextRow: setColumnRawValue(row, column, change.value) })
+      }
+    }
+    replacePendingEdits(next)
+    return !saveError.value
+  }
 
-      const rowIndex = sourceRowIdIndex.value.get(change.rowId)
-      if (rowIndex == null || rowIndex < 0 || rowIndex >= rows.length) continue
+  async function applyValues(inputs: Array<DataGridCellPosition & { value: unknown }>, parse: boolean, validate = true) {
+    const originalRows = localData.value
+    const originalEdits = pendingEdits.value
+    const pending = editMode.value === 'buffered'
+    const staged = new Map<number, TData>()
+    const changes: DataGridPendingEdit<TData>[] = []
 
-      rows[rowIndex] = setColumnRawValue(rows[rowIndex], column, change.value)
+    for (const { rowId, columnId, value } of inputs) {
+      const index = findLocalDataIndex(rowId)
+      const row = staged.get(index) ?? originalRows[index]
+      if (!row) throw new Error(i18n.value.missingRow)
+      const column = getColumnConfig(columnId)
+      if (!column) throw new Error(i18n.value.missingColumn)
+      const key = cellKey(rowId, columnId)
+      const previousValue = getColumnRawValue(row, column)
+      const next = parse ? parseEditValue(columnId, String(value), row, rowId, previousValue) : value
+      if (validate) await validateEditValue(column, row, rowId, next, previousValue)
+      const nextRow = setColumnRawValue(row, column, next)
+      staged.set(index, nextRow)
+      changes.push({ key, rowId, columnId, value: next, previousValue, row, nextRow, pending })
     }
 
-    return rows
+    // Validation can yield to a refresh or a second edit. Never apply stale indices.
+    if (originalRows !== localData.value || originalEdits !== pendingEdits.value) {
+      throw new Error(i18n.value.editConflict)
+    }
+    if (pending) {
+      const next = new Map(originalEdits)
+      for (const change of changes) {
+        if (!saving.has(change.key) && Object.is(change.value, change.previousValue)) next.delete(change.key)
+        else next.set(change.key, change)
+      }
+      replacePendingEdits(next)
+    } else {
+      const rows = originalRows.slice()
+      staged.forEach((row, index) => { rows[index] = row })
+      localData.value = rows
+      emitData(cloneRows(rows))
+    }
+    for (const change of changes) emit('cell-edit', change)
+    return changes
+  }
+
+  async function updateCellValue(rowId: string, columnId: string, value: unknown, validate = true) {
+    return (await applyValues([{ rowId, columnId, value }], false, validate))[0]
+  }
+
+  async function pasteCells(inputs: Array<DataGridCellPosition & { value: string }>) {
+    if (!inputs.length) return
+    saveError.value = ''
+    try {
+      await applyValues(inputs, true)
+    } catch (error) {
+      saveError.value = error instanceof Error ? error.message : i18n.value.invalidValue
+    }
   }
 
   function getCellValueUpdater(rowId: string, columnId: string) {
@@ -273,29 +276,12 @@ export function useDataGridEditing<TData extends object>(
   }
 
   async function commitEdit(moveAfterCommit?: 'next' | 'prev' | 'down') {
-    if (!editingCell.value) return
-
-    const { rowId, columnId } = editingCell.value
-
+    if (!editingCell.value || editValidationPending.value) return
+    const committedCell = editingCell.value
     try {
-      const column = getColumnConfig(columnId)
-      if (!column) {
-        cancelEdit()
-        return
-      }
-
-      const dataIndex = findLocalDataIndex(rowId)
-      if (dataIndex < 0) {
-        cancelEdit()
-        return
-      }
-
-      const row = localData.value[dataIndex]
-      const previousValue = getOriginalValueForEdit(rowId, column, getColumnRawValue(row, column))
-      const nextValue = parseEditValue(columnId, editDraft.value, row, rowId, previousValue)
       editValidationPending.value = true
-      await updateCellValue(rowId, columnId, nextValue)
-      const committedCell = { ...editingCell.value }
+      await applyValues([{ ...committedCell, value: editDraft.value }], true)
+      if (editingCell.value !== committedCell) return
       editingCell.value = null
       editDraft.value = ''
       editError.value = ''
@@ -308,7 +294,7 @@ export function useDataGridEditing<TData extends object>(
       })
     } catch (error) {
       editValidationPending.value = false
-      editError.value = error instanceof Error ? error.message : 'Valor inválido'
+      editError.value = error instanceof Error ? error.message : i18n.value.invalidValue
     }
   }
 
@@ -319,25 +305,52 @@ export function useDataGridEditing<TData extends object>(
     saveError.value = ''
 
     try {
-      const rows = buildRowsWithPendingEdits()
+      if (!reconcilePendingEdits() || !hasPendingEdits.value) return
+      const base = localData.value
+      const rows = cloneRows(base)
       const changes = pendingEditList.value.slice()
-
+      saving = new Map(pendingEdits.value)
+      for (const change of changes) {
+        const index = findLocalDataIndex(change.rowId)
+        const column = getColumnConfig(change.columnId)!
+        rows[index] = setColumnRawValue(rows[index], column, change.value)
+      }
       await props.saveChanges?.({ rows, changes })
-      emitData(rows)
-      localData.value = cloneRows(rows)
-      emit('edit-save', { rows, changes })
-      clearPendingEdits()
+      saving.clear()
+      // Merge confirmed values into the latest rows by ID. A refresh may have
+      // reordered rows or changed unrelated fields while the request was pending.
+      const refreshed = localData.value !== base
+      const merged = refreshed ? cloneRows(localData.value) : rows
+      const remaining = new Map(pendingEdits.value)
+      for (const submitted of changes) {
+        const latest = remaining.get(submitted.key)
+        if (refreshed) {
+          const index = findLocalDataIndex(submitted.rowId)
+          const row = merged[index]
+          const column = getColumnConfig(submitted.columnId)
+          if (!row || !column) continue
+          const current = getColumnRawValue(row, column)
+          if (!Object.is(current, submitted.previousValue) && !Object.is(current, submitted.value)) continue
+          merged[index] = setColumnRawValue(row, column, submitted.value)
+        }
+        if (!latest || Object.is(latest.value, submitted.value)) remaining.delete(submitted.key)
+        else remaining.set(latest.key, { ...latest, previousValue: submitted.value })
+      }
+      replacePendingEdits(remaining)
+      localData.value = cloneRows(merged)
+      reconcilePendingEdits()
+      emitData(merged)
+      emit('edit-save', { rows: merged, changes })
     } catch (error) {
-      saveError.value = error instanceof Error ? error.message : 'No se pudieron guardar los cambios'
+      saveError.value = error instanceof Error ? error.message : i18n.value.saveFailed
     } finally {
+      saving.clear()
       isSavingEdits.value = false
     }
   }
 
   function revertPendingChanges() {
-    if (!hasPendingEdits.value) return
-
-    localData.value = cloneRows(sourceData.value)
+    if (!hasPendingEdits.value || isSavingEdits.value) return
     clearPendingEdits()
     cancelEdit()
     emit('edit-revert')
@@ -345,7 +358,7 @@ export function useDataGridEditing<TData extends object>(
 
   function revertCellEdit(rowId: string, columnId: string) {
     const key = cellKey(rowId, columnId)
-    if (!pendingEdits.value.has(key)) return
+    if (!pendingEdits.value.has(key) || saving.has(key)) return
 
     removePendingEdit(key)
     saveError.value = ''
@@ -370,5 +383,7 @@ export function useDataGridEditing<TData extends object>(
     revertPendingChanges,
     revertCellEdit,
     isEmittedData,
+    reconcilePendingEdits,
+    pasteCells,
   }
 }
