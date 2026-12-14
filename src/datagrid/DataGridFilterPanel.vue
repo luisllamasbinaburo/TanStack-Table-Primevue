@@ -182,15 +182,6 @@ function updateOptionSearch(value: string | undefined) {
         </template>
 
         <div class="condition-actions">
-          <Button
-            class="add-condition"
-            icon="pi pi-plus"
-            :label="i18n.filterAddCondition"
-            severity="secondary"
-            text
-            size="small"
-            @click="addFilterCondition(column)"
-          />
           <!-- Una sola forma de combinar las condiciones de la columna: todas con Y o todas con O. -->
           <div
             v-if="conditions.length > 1"
@@ -217,6 +208,15 @@ function updateOptionSearch(value: string | undefined) {
               {{ i18n.filterOr }}
             </button>
           </div>
+          <Button
+            class="add-condition"
+            icon="pi pi-plus"
+            :label="i18n.filterAddCondition"
+            severity="secondary"
+            text
+            size="small"
+            @click="addFilterCondition(column)"
+          />
         </div>
       </div>
 
@@ -389,8 +389,23 @@ function updateOptionSearch(value: string | undefined) {
 .condition-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  /* Recorta el aire bajo la fila antes de la lista de valores. */
+  margin-bottom: -8px;
+}
+
+/* Siempre a la derecha, haya o no selector Y / O. */
+.filter-panel .condition-actions .add-condition {
+  min-height: 24px;
+  height: 24px;
+  margin-left: auto;
+  font-size: 0.74rem;
+  gap: 4px;
+  padding: 0 6px;
+}
+
+.filter-panel .condition-actions .add-condition :deep(.p-button-icon) {
+  font-size: 0.68rem;
 }
 
 .filter-join {
@@ -401,16 +416,16 @@ function updateOptionSearch(value: string | undefined) {
 }
 
 .filter-join button {
-  min-width: 28px;
-  height: 24px;
+  min-width: 24px;
+  height: 20px;
   border: 0;
   background: var(--dg-surface);
   color: var(--dg-text-muted);
   cursor: pointer;
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.66rem;
   font-weight: 800;
-  padding: 0 6px;
+  padding: 0 5px;
 }
 
 .filter-join button + button {
