@@ -121,10 +121,20 @@ function updateOptionSearch(value: string | undefined) {
     <div class="filter-sections">
       <div v-if="shouldShowOperatorFilter(column.id)" class="operator-filter-section">
         <template v-for="(condition, index) in conditions" :key="index">
-          <div v-if="index > 0" class="filter-join" role="radiogroup" :aria-label="`${i18n.filterAnd} / ${i18n.filterOr}`">
+          <div class="operator-filter" :class="{ removable: conditions.length > 1 }">
+            <!-- Y / O en la misma fila; en la primera condicion un hueco invisible mantiene las columnas alineadas. -->
+            <div
+              v-if="conditions.length > 1"
+              class="filter-join"
+              :class="{ placeholder: index === 0 }"
+              role="radiogroup"
+              :aria-hidden="index === 0 ? 'true' : undefined"
+              :aria-label="`${i18n.filterAnd} / ${i18n.filterOr}`"
+            >
             <button
               type="button"
               role="radio"
+              :tabindex="index === 0 ? -1 : undefined"
               :aria-checked="join === 'and'"
               :class="{ active: join === 'and' }"
               @click="setFilterJoin(column, 'and')"
@@ -134,6 +144,7 @@ function updateOptionSearch(value: string | undefined) {
             <button
               type="button"
               role="radio"
+              :tabindex="index === 0 ? -1 : undefined"
               :aria-checked="join === 'or'"
               :class="{ active: join === 'or' }"
               @click="setFilterJoin(column, 'or')"
@@ -141,8 +152,6 @@ function updateOptionSearch(value: string | undefined) {
               {{ i18n.filterOr }}
             </button>
           </div>
-
-          <div class="operator-filter" :class="{ removable: conditions.length > 1 }">
             <Select
               :model-value="getOperator(condition)"
               :options="getFilterOperators(column.id)"
@@ -371,7 +380,8 @@ function updateOptionSearch(value: string | undefined) {
 }
 
 .operator-filter.removable {
-  grid-template-columns: minmax(108px, 0.85fr) minmax(110px, 1fr) var(--data-grid-control-height);
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) var(--data-grid-control-height);
+  gap: 6px;
 }
 
 .operator-filter .remove-condition {
@@ -381,15 +391,19 @@ function updateOptionSearch(value: string | undefined) {
 
 .filter-join {
   display: inline-flex;
-  justify-self: center;
+  align-self: center;
   border: 1px solid var(--dg-border-strong);
-  border-radius: var(--dg-radius-pill);
+  border-radius: var(--dg-radius-md);
   overflow: hidden;
 }
 
+.filter-join.placeholder {
+  visibility: hidden;
+}
+
 .filter-join button {
-  min-width: 34px;
-  height: 22px;
+  min-width: 24px;
+  height: var(--data-grid-control-height);
   border: 0;
   background: var(--dg-surface);
   color: var(--dg-text-muted);
@@ -397,7 +411,7 @@ function updateOptionSearch(value: string | undefined) {
   font: inherit;
   font-size: 0.72rem;
   font-weight: 800;
-  padding: 0 10px;
+  padding: 0 6px;
 }
 
 .filter-join button + button {
