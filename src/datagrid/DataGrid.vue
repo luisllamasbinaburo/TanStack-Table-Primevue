@@ -41,6 +41,7 @@ import { useDataGridColumns } from './composables/useDataGridColumns'
 import { useDataGridFilters } from './composables/useDataGridFilters'
 import { useDataGridKeyboard } from './composables/useDataGridKeyboard'
 import { useDataGridExport } from './composables/useDataGridExport'
+import { getDisplayColumns } from './utils/columns'
 import { createExcelFilter, createTextContainsFilter } from './filters'
 import './DataGrid.shared.css'
 import type {
@@ -76,14 +77,14 @@ const defaultI18n: DataGridI18n = {
   loadingText: 'Cargando datos...',
   emptyText: 'No hay resultados con los filtros actuales.',
   exportToExcel: 'Exportar a Excel',
-  contextMenu: 'Menu contextual',
+  contextMenu: 'Menú contextual',
   editCell: 'Editar celda',
-  copySelection: 'Copiar seleccion',
+  copySelection: 'Copiar selección',
   copySelectionWithHeaders: 'Copiar con cabeceras',
   copyAll: 'Copiar',
   copyAllWithHeaders: 'Copiar con encabezados',
   selectRow: 'Seleccionar fila',
-  clearSelection: 'Limpiar seleccion',
+  clearSelection: 'Limpiar selección',
   searchPlaceholder: 'Buscar en toda la tabla...',
   searching: 'Buscando...',
   clearFilters: 'Limpiar filtros',
@@ -96,7 +97,7 @@ const defaultI18n: DataGridI18n = {
   cancelChanges: 'Descartar',
   pendingChanges: 'cambios pendientes',
   resetTable: 'Restablecer tabla',
-  resetColumns: 'Reset columnas',
+  resetColumns: 'Restablecer columnas',
   columns: 'Columnas',
   visibleColumns: 'Columnas visibles',
   options: 'Opciones',
@@ -106,7 +107,7 @@ const defaultI18n: DataGridI18n = {
   resizeColumn: 'Redimensionar columna',
   groupRows: 'Agrupar filas',
   groupBy: 'Agrupar por',
-  dragHeaderHere: 'Arrastra una cabecera aqui',
+  dragHeaderHere: 'Arrastra una cabecera aquí',
   pinColumn: 'Fijar columna',
   pinColumnLeft: 'Fijar a la izquierda',
   pinColumnRight: 'Fijar a la derecha',
@@ -121,20 +122,20 @@ const defaultI18n: DataGridI18n = {
   undoCellEdit: 'Revertir esta celda',
   filterForColumn: 'Filtro de',
   closeFilter: 'Cerrar filtro',
-  filterMin: 'Min',
-  filterMax: 'Max',
+  filterMin: 'Mín.',
+  filterMax: 'Máx.',
   searchValues: 'Buscar valores',
   selectAllValues: 'Seleccionar todos',
   done: 'Hecho',
   validating: 'Validando...',
-  rowsPerPage: 'Filas por pagina',
-  firstPage: 'Primera pagina',
-  previousPage: 'Pagina anterior',
-  nextPage: 'Pagina siguiente',
-  lastPage: 'Ultima pagina',
+  rowsPerPage: 'Filas por página',
+  firstPage: 'Primera página',
+  previousPage: 'Página anterior',
+  nextPage: 'Página siguiente',
+  lastPage: 'Última página',
   goToStart: 'Ir al inicio',
   goToEnd: 'Ir al final',
-  page: 'Pagina',
+  page: 'Página',
   of: 'de',
   filteredRows: 'filtradas',
   rows: 'filas',
@@ -560,6 +561,9 @@ const table = useVueTable<TData>({
   onGlobalFilterChange: (value) => setGlobalFilterState(String(value ?? '')),
   onPaginationChange: (updater) => setPaginationState(updater),
   globalFilterFn: globalTextFilter,
+  // Los datos que vuelven de guardar/editar no deben devolver la tabla a la primera pagina.
+  autoResetPageIndex: false,
+  autoResetExpanded: false,
   getRowId: (row, index) => String(resolveRowId(row, index)),
   getCoreRowModel: getCoreRowModel(),
   getSortedRowModel: getSortedRowModel(),
@@ -573,8 +577,9 @@ const table = useVueTable<TData>({
 
 // ── Row computeds ──────────────────────────────────────────────────────────────
 const visibleGridColumnCount = computed(() => table.getVisibleLeafColumns().length)
+const displayColumns = computed(() => getDisplayColumns(table))
 const visibleDataColumnIds: ComputedRef<string[]> = computed(() =>
-  table.getVisibleLeafColumns()
+  displayColumns.value
     .map((column) => column.id)
     .filter((columnId) => columnId !== SELECT_COLUMN_ID)
 )
@@ -802,6 +807,7 @@ const {
   savePendingChanges,
   revertPendingChanges,
   revertCellEdit,
+  isEmittedData,
 } = useDataGridEditing<TData>({
   sourceData,
   localData,
@@ -1386,6 +1392,8 @@ watch(pageCount, (nextPageCount) => {
 watch(
   () => props.data,
   (nextData) => {
+    // El propio grid emitio estos datos (v-model): ya estan aplicados, no se reinicia nada.
+    if (isEmittedData(nextData)) return
     isHydratingData.value = true
     localData.value = cloneRows(nextData)
     clearPendingEdits()
@@ -1465,7 +1473,7 @@ onBeforeUnmount(() => {
       >
         <colgroup>
           <col
-            v-for="column in table.getVisibleLeafColumns()"
+            v-for="column in displayColumns"
             :key="column.id"
             :style="{ width: `${column.getSize()}px` }"
           >
@@ -1517,7 +1525,7 @@ onBeforeUnmount(() => {
 
         <tbody role="rowgroup">
           <tr v-if="virtualPaddingTop > 0" class="virtual-spacer" aria-hidden="true">
-            <td :colspan="table.getVisibleLeafColumns().length" :style="{ height: `${virtualPaddingTop}px` }" />
+            <td :colspan="visibleGridColumnCount" :style="{ height: `${virtualPaddingTop}px` }" />
           </tr>
 
           <DataGridRow
@@ -1583,11 +1591,11 @@ onBeforeUnmount(() => {
           </DataGridRow>
 
           <tr v-if="virtualPaddingBottom > 0" class="virtual-spacer" aria-hidden="true">
-            <td :colspan="table.getVisibleLeafColumns().length" :style="{ height: `${virtualPaddingBottom}px` }" />
+            <td :colspan="visibleGridColumnCount" :style="{ height: `${virtualPaddingBottom}px` }" />
           </tr>
 
           <tr v-if="visibleRows.length === 0" role="row">
-            <td :colspan="table.getVisibleLeafColumns().length" class="empty-state" role="gridcell">
+            <td :colspan="visibleGridColumnCount" class="empty-state" role="gridcell">
               {{ emptyText }}
             </td>
           </tr>

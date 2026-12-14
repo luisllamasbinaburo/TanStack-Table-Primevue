@@ -1,4 +1,4 @@
-import { ref, type Ref, nextTick } from 'vue'
+import { nextTick, ref, toRaw, type Ref } from 'vue'
 import type { Row } from '@tanstack/vue-table'
 import type {
   DataGridCellEdit,
@@ -80,6 +80,18 @@ export function useDataGridEditing<TData extends object>(
   } = options
 
   const editingCell = ref<DataGridCellPosition | null>(null)
+  /** Ultimo array emitido con `update:data`; cuando vuelve por v-model no hay que reiniciar la rejilla. */
+  let emittedData: readonly TData[] | null = null
+
+  function emitData(rows: TData[]) {
+    emittedData = rows
+    emit('update:data', rows)
+  }
+
+  function isEmittedData(rows: readonly TData[]) {
+    return emittedData !== null && toRaw(rows) === emittedData
+  }
+
   const editDraft = ref('')
   const editError = ref('')
   const editValidationPending = ref(false)
@@ -145,7 +157,7 @@ export function useDataGridEditing<TData extends object>(
 
     if (column.type === 'currency' || column.type === 'number') {
       const parsed = Number(value.replace(',', '.'))
-      if (!Number.isFinite(parsed)) throw new Error('Numero invalido')
+      if (!Number.isFinite(parsed)) throw new Error('Número inválido')
       return parsed
     }
 
@@ -223,7 +235,7 @@ export function useDataGridEditing<TData extends object>(
       nextRows[dataIndex] = nextRow
       localData.value = nextRows
       removePendingEdit(key)
-      emit('update:data', cloneRows(nextRows))
+      emitData(cloneRows(nextRows))
     }
 
     const payload = {
@@ -296,7 +308,7 @@ export function useDataGridEditing<TData extends object>(
       })
     } catch (error) {
       editValidationPending.value = false
-      editError.value = error instanceof Error ? error.message : 'Valor invalido'
+      editError.value = error instanceof Error ? error.message : 'Valor inválido'
     }
   }
 
@@ -311,7 +323,7 @@ export function useDataGridEditing<TData extends object>(
       const changes = pendingEditList.value.slice()
 
       await props.saveChanges?.({ rows, changes })
-      emit('update:data', rows)
+      emitData(rows)
       localData.value = cloneRows(rows)
       emit('edit-save', { rows, changes })
       clearPendingEdits()
@@ -357,5 +369,6 @@ export function useDataGridEditing<TData extends object>(
     savePendingChanges,
     revertPendingChanges,
     revertCellEdit,
+    isEmittedData,
   }
 }

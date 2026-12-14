@@ -1,8 +1,9 @@
 import type { ComputedRef, Ref } from 'vue'
 import type { Row, Table } from '@tanstack/vue-table'
-import writeXlsxFile, { type Cell, type SheetData } from 'write-excel-file/browser'
+import type { Cell, SheetData } from 'write-excel-file/browser'
 import type { DataGridColumn } from '../types'
 import { parseDateValue } from '../filters'
+import { getDisplayColumns } from '../utils/columns'
 
 export interface UseDataGridExportOptions<TData extends object> {
   table: Table<TData>
@@ -43,8 +44,7 @@ export function useDataGridExport<TData extends object>(options: UseDataGridExpo
   }
 
   function getVisibleDataColumns() {
-    return options.table
-      .getVisibleLeafColumns()
+    return getDisplayColumns(options.table)
       .filter((column) => column.id !== options.selectColumnId)
   }
 
@@ -106,6 +106,8 @@ export function useDataGridExport<TData extends object>(options: UseDataGridExpo
       width: Math.min(60, Math.max(10, Math.round(column.getSize() / 7))),
     }))
 
+    // La libreria de Excel solo se descarga la primera vez que se exporta.
+    const { default: writeXlsxFile } = await import('write-excel-file/browser')
     await writeXlsxFile(data, {
       sheet: 'Datos',
       columns,

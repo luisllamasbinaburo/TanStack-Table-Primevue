@@ -17,13 +17,13 @@ function normalizeEditInput(rawValue: unknown) {
 
 function parsePrice(rawValue: unknown) {
   const parsed = Number(normalizeEditInput(rawValue).replace(',', '.'))
-  if (!Number.isFinite(parsed) || parsed < 0) throw new Error('Precio invalido')
+  if (!Number.isFinite(parsed) || parsed < 0) throw new Error('Precio inválido')
   return Number(parsed.toFixed(2))
 }
 
 function parseStock(rawValue: unknown) {
   const parsed = Number(normalizeEditInput(rawValue))
-  if (!Number.isInteger(parsed) || parsed < 0) throw new Error('Stock invalido')
+  if (!Number.isInteger(parsed) || parsed < 0) throw new Error('Stock inválido')
   return parsed
 }
 
@@ -35,7 +35,7 @@ function parseRating(rawValue: unknown) {
 
 function parseStatus(rawValue: unknown) {
   const value = normalizeEditInput(rawValue)
-  if (!statusOptions.includes(value as Product['status'])) throw new Error('Estado invalido')
+  if (!statusOptions.includes(value as Product['status'])) throw new Error('Estado inválido')
   return value as Product['status']
 }
 
@@ -67,7 +67,7 @@ export const productGridColumns: DataGridColumnDefinition<Product>[] = column.de
       editable: true,
       filter: 'text',
     }),
-    column.text('category', 'Categoria', {
+    column.text('category', 'Categoría', {
       size: 150,
       minSize: 120,
       maxSize: 280,
