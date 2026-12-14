@@ -400,8 +400,13 @@ function updateOptionSearch(value: string | undefined) {
   height: 24px;
   margin-left: auto;
   font-size: 0.74rem;
+  font-weight: 500;
   gap: 4px;
   padding: 0 6px;
+}
+
+.filter-panel .condition-actions .add-condition :deep(.p-button-label) {
+  font-weight: 500;
 }
 
 .filter-panel .condition-actions .add-condition :deep(.p-button-icon) {
